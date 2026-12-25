@@ -31,3 +31,6 @@ __pycache__/
 *.key
 *.pfx
 *.log
+
+# Public camera profiles contributed with redistribution permission
+!/dcp/**/*.dcp
