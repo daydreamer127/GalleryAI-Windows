@@ -17,10 +17,7 @@ object FilmAssets {
 
     private const val CACHE = 3
     private const val DIR = "film"
-    private var typ240: LeicaM240Look? = null
-    private var m10r: LeicaM10RLook? = null
     private var m10rWb: LeicaM10RWhiteBalance? = null
-    private var m9: LeicaM9Look? = null
     private var m9Wb: LeicaM9WhiteBalance? = null
     private var typ240Wb: LeicaM240WhiteBalance? = null
     private var x2d: X2dLook? = null
@@ -30,8 +27,7 @@ object FilmAssets {
 
     @Synchronized
     internal fun loadTyp240(context: Context): LeicaM240Look =
-        typ240 ?: context.assets.open(LeicaM240Look.ASSET).use { LeicaM240Look.decode(it.readBytes()) }
-            .also { typ240 = it }
+        context.open(LeicaM240Look.ASSET).use { LeicaM240Look.decode(it.readBytes(), context.targetMapping()) }
 
     @Synchronized
     internal fun loadTyp240Wb(context: Context): LeicaM240WhiteBalance =
@@ -40,8 +36,7 @@ object FilmAssets {
 
     @Synchronized
     internal fun loadM10R(context: Context): LeicaM10RLook =
-        m10r ?: context.assets.open(LeicaM10RLook.ASSET).use { LeicaM10RLook.decode(it.readBytes()) }
-            .also { m10r = it }
+        context.open(LeicaM10RLook.ASSET).use { LeicaM10RLook.decode(it.readBytes(), context.targetMapping()) }
 
     @Synchronized
     internal fun loadM10RWb(context: Context): LeicaM10RWhiteBalance =
@@ -50,8 +45,7 @@ object FilmAssets {
 
     @Synchronized
     internal fun loadM9(context: Context): LeicaM9Look =
-        m9 ?: context.assets.open(LeicaM9Look.ASSET).use { LeicaM9Look.decode(it.readBytes()) }
-            .also { m9 = it }
+        context.open(LeicaM9Look.ASSET).use { LeicaM9Look.decode(it.readBytes(), context.targetMapping()) }
 
     @Synchronized
     internal fun loadM9Wb(context: Context): LeicaM9WhiteBalance =
@@ -79,5 +73,5 @@ object FilmAssets {
     internal fun loadArriDisplay(c:Context)=arriDisplay ?: ArriLut.decode(c.open(ARRI_DISPLAY).use{it.readBytes()}).also{arriDisplay=it}
     internal fun loadArriLook(c:Context,code:String)=ArriLut.decode(c.open("film/arri/look_$code.bin").use{it.readBytes()})
     internal fun loadLLog(c:Context,look:String)=ArriLut.decode(c.open("film/llog/$look.bin").use{it.readBytes()})
-    fun load(c:Context,look:FilmEngines.FilmLook)=X100Look.decode(c.assets.open("film/x100vi_${look.asset}.bin").use{it.readBytes()},"x100vi_${look.asset}")
+    fun load(c:Context,look:FilmEngines.FilmLook)=X100Look.decode(c.assets.open("film/x100vi_${look.asset}.bin").use{it.readBytes()},"x100vi_${look.asset}", c.targetMapping())
 }

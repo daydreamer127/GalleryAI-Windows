@@ -195,6 +195,8 @@ const options = computed(() => {
 const missing = computed(() =>
   missingAssets(draft.value, files.value, imported.value),
 );
+const needsTarget = computed(() => /^(fuji_x100vi|leica_m)/.test(draft.value.engine))
+const targetMissing = computed(() => needsTarget.value && !props.profiles[draft.value.target]?.bytes)
 const dirty = computed(
   () => JSON.stringify(props.value) !== JSON.stringify(draft.value),
 );
@@ -278,7 +280,8 @@ const dirty = computed(
             : "GalleryAI 原版引擎 · 支持高精度输出"
         }}
       </p>
-      <p v-if="draft.engine.startsWith('leica_m') || draft.engine === 'fuji_x100vi'">随包配置使用中性色彩校准，成色与原厂 DCP 有差异。</p>
+      <p v-if="needsTarget">在「相机与降噪」选择模拟机身对应的目标 DCP。源 DCP 用于校正拍摄相机。</p>
+      <p v-if="targetMissing" role="status">请导入并选择目标机身 DCP。</p>
       <div v-if="missing.length" class="missing" role="status">
         <b>缺少可选资源</b>
         <p>
@@ -301,7 +304,7 @@ const dirty = computed(
       <div class="row">
         <button
           class="primary"
-          :disabled="!!missing.length"
+          :disabled="!!missing.length || targetMissing"
           id="develop"
           @click="emit('apply', clone(draft))"
         >
@@ -332,16 +335,16 @@ const dirty = computed(
               </option>
             </select></label
           >
-          <label v-if="/^(hassel|oppo)/.test(draft.engine)"
-            >目标机身 DCP<select v-model="draft.target">
-              <option value="">原版目标 DCP</option>
+          <label v-if="/^(hassel|oppo|fuji|leica_m)/.test(draft.engine)"
+            >目标机身 DCP<select id="target-dcp" v-model="draft.target">
+              <option value="">{{needsTarget ? "请选择目标 DCP" : "原版目标 DCP"}}</option>
               <option v-for="(_, name) in profiles" :key="name">
                 {{ name }}
               </option>
             </select></label
           >
           <button
-            v-if="raw || /^(hassel|oppo)/.test(draft.engine)"
+            v-if="raw || /^(hassel|oppo|fuji|leica_m)/.test(draft.engine)"
             @click="emit('profile')"
           >
             导入 DCP

@@ -31,18 +31,17 @@ internal class LeicaM240Look private constructor(
         const val SAT_LENGTH = 256
         private const val MODE_COUNT = 7
         private const val HEADER_SIZE = 16
-        private const val MAPPING_HEADER_SIZE = 2 * 9 * 4 + 4 * 4
         private const val MINIMUM_SIZE = HEADER_SIZE + 9 * 4 +
-            MODE_COUNT * TONE_LENGTH * 2 + GAMMA_LENGTH + MODE_COUNT * SAT_LENGTH + MAPPING_HEADER_SIZE
+            MODE_COUNT * TONE_LENGTH * 2 + GAMMA_LENGTH + MODE_COUNT * SAT_LENGTH
 
-        fun decode(bytes: ByteArray): LeicaM240Look {
+        fun decode(bytes: ByteArray, adobe: AdobeMapping): LeicaM240Look {
             require(bytes.size >= MINIMUM_SIZE) { "Typ 240 look is truncated" }
             val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = ByteArray(8).also { input.get(it) }.toString(Charsets.US_ASCII)
             require(magic == "M240LOOK") { "Invalid Typ 240 look magic" }
             val version = input.int
             val kind = input.int
-            require(version == 1 && kind == 240) { "Unsupported Typ 240 look ($version, $kind)" }
+            require(version in 1..2 && kind == 240) { "Unsupported Typ 240 look ($version, $kind)" }
 
             val colorComp = readFloats(input, 9)
             val toneGain = FloatArray(MODE_COUNT * TONE_LENGTH) {
@@ -50,27 +49,6 @@ internal class LeicaM240Look private constructor(
             }
             val gamma = FloatArray(GAMMA_LENGTH) { (input.get().toInt() and 0xff) / 255f }
             val lumaSaturation = FloatArray(MODE_COUNT * SAT_LENGTH) { (input.get().toInt() and 0xff) / 128f }
-            val fm1 = readFloats(input, 9)
-            val fm2 = readFloats(input, 9)
-            val hueDivisions = input.int
-            val satDivisions = input.int
-            val t1 = input.float
-            val t2 = input.float
-            require(hueDivisions > 0 && satDivisions >= 2) { "Invalid Typ 240 HueSatMap dimensions" }
-            require(t1.isFinite() && t2.isFinite() && t1 > 0f && t2 > 0f) {
-                "Invalid Typ 240 illuminants"
-            }
-            val entries = hueDivisions.toLong() * satDivisions
-            // Each cell holds three float32 values in each of the two illuminant maps.
-            val bytesPerCell = 2 * 3 * Float.SIZE_BYTES
-            require(entries <= input.remaining() / bytesPerCell &&
-                entries * bytesPerCell == input.remaining().toLong()) {
-                "Typ 240 HueSatMap size does not match the asset"
-            }
-            val components = entries.toInt() * 3
-            val hueSat1 = readFloats(input, components)
-            val hueSat2 = readFloats(input, components)
-            val adobe = AdobeMapping(fm1, fm2, hueDivisions, satDivisions, t1, t2, hueSat1, hueSat2)
             return LeicaM240Look(colorComp, toneGain, gamma, lumaSaturation, adobe)
         }
 

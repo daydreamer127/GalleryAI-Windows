@@ -33,7 +33,17 @@ try:
   if line.count('\t')!=4:continue
   e,_,s,*_=line.split('\t')
   if e=='leica_llog' and not Path('data/film/llog/'+s+'.bin').exists():continue
-  data,ms=job(e,s)
+  if e.startswith(('leica_m','fuji_')):
+   # Calibration fixtures exercise the mapping, not a camera color match.
+   first=Path('data/dcp/xiaomi14u_wide.dcp').read_bytes()
+   second=Path('data/dcp/oppo_x9u_wide.dcp').read_bytes()
+   try:job(e,s);raise AssertionError('missing DCP accepted')
+   except ValueError as err:assert 'DCP' in str(err)
+   data,ms=job(e,s,target=first)
+   if s in ('standard','provia'):
+    assert data!=job(e,s,target=second)[0]
+    assert data==job(e,s,target=first)[0]
+  else:data,ms=job(e,s)
   count+=1
   print(e,s,ms)
  print(count,'float outputs')

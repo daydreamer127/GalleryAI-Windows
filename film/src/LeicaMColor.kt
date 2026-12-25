@@ -13,7 +13,7 @@ private class MColorAsset(bytes: ByteArray, kind: Int) {
 
     init {
         require(bytes.size >= 16 && bytes.copyOf(8).toString(Charsets.US_ASCII) == "MCOLLOOK")
-        require(input.getInt(8) == 1 && input.getInt(12) == kind)
+        require(input.getInt(8) in 1..2 && input.getInt(12) == kind)
         input.position(16)
     }
 
@@ -23,17 +23,10 @@ private class MColorAsset(bytes: ByteArray, kind: Int) {
     fun ushort(n: Int, divisor: Float = 1f) = FloatArray(n) { (input.short.toInt() and 0xffff) / divisor }
     fun byteTable(n: Int) = FloatArray(n) { (input.get().toInt() and 255) / 255f }
 
-    fun adobe(fm1: FloatArray, fm2: FloatArray): LeicaM240Look.AdobeMapping {
-        val h = int()
-        val s = int()
-        val t1 = float()
-        val t2 = float()
-        require(h > 0 && s >= 2 && t1 > 0 && t2 > 0)
-        val cells = h.toLong() * s
-        require(cells == input.remaining() / 24L && input.remaining() % 24 == 0)
-        val n = cells.toInt() * 3
-        return LeicaM240Look.AdobeMapping(fm1, fm2, h, s, t1, t2, floats(n), floats(n))
+    fun skipLegacyMatrices() {
+        if (input.getInt(8) == 1) input.position(input.position() + 18 * Float.SIZE_BYTES)
     }
+
 }
 
 internal class LeicaM10RLook private constructor(
@@ -153,15 +146,14 @@ internal class LeicaM10RLook private constructor(
         internal val CM1 = floatArrayOf(0.6341f, -0.3301f, 0.0255f, -0.4841f, 1.2726f, 0.2354f, -0.0687f, 0.1987f, 0.6538f)
         internal val CM2 = floatArrayOf(0.5296f, -0.1881f, -0.0423f, -0.5483f, 1.3367f, 0.2327f, -0.1226f, 0.2594f, 0.555f)
 
-        fun decode(bytes: ByteArray): LeicaM10RLook {
+        fun decode(bytes: ByteArray, mapping: LeicaM240Look.AdobeMapping): LeicaM10RLook {
             val a = MColorAsset(bytes, 17)
             val steps = a.int()
             require(steps in 4..16)
             a.float() // Firmware gray code
             val low = a.float()
             val high = a.float()
-            val fm1 = a.floats(9)
-            val fm2 = a.floats(9)
+            a.skipLegacyMatrices()
             val cmLow = a.floats(9)
             val cmHigh = a.floats(9)
             val xyzToPro = a.floats(9)
@@ -171,7 +163,7 @@ internal class LeicaM10RLook private constructor(
             val gamma = a.ushort(GAMMA_SIZE)
             val yc = a.floats(9)
             val saturation = a.floats(steps)
-            return LeicaM10RLook(a.adobe(fm1, fm2), cmLow, cmHigh, low, high, xyzToPro, proToRgb,
+            return LeicaM10RLook(mapping, cmLow, cmHigh, low, high, xyzToPro, proToRgb,
                 weights, tone, gamma, yc, saturation)
         }
     }
@@ -334,16 +326,15 @@ internal class LeicaM9Look private constructor(
         private val CM1 = floatArrayOf(0.6433f, -0.2244f, 0.0626f, -0.2873f, 0.9694f, 0.3728f, -0.0204f, 0.1456f, 0.8029f)
         private val CM2 = floatArrayOf(0.6687f, -0.1751f, -0.0291f, -0.3556f, 1.1373f, 0.2492f, -0.0548f, 0.2204f, 0.7146f)
 
-        fun decode(bytes: ByteArray): LeicaM9Look {
+        fun decode(bytes: ByteArray, mapping: LeicaM240Look.AdobeMapping): LeicaM9Look {
             val a = MColorAsset(bytes, 10)
             a.float() // Legacy scale; exposure is applied in the dual-DCP bridge.
-            val fm1 = a.floats(9)
-            val fm2 = a.floats(9)
+            a.skipLegacyMatrices()
             val matrices = FloatArray(90) { a.int().toFloat() }
             val curves = a.byteTable(5 * 2048)
             val mono = FloatArray(9) { a.int().toFloat() }
             val monoCurves = a.byteTable(5 * 2048)
-            return LeicaM9Look(a.adobe(fm1, fm2), matrices, curves, mono, monoCurves)
+            return LeicaM9Look(mapping, matrices, curves, mono, monoCurves)
         }
     }
 }

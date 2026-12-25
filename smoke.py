@@ -108,7 +108,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
             if i==0: expect(p.locator('.tools')).to_contain_text('正脸定位')
             if i==1 and os.getenv('GALLERY_TEST_HOST'):
                 p.click('.film > summary')
-                p.select_option('#film-engine','fuji_x100vi')
+                p.select_option('#film-engine','fuji_x100vi' if profiles else 'fotufilm')
+                if profiles:p.select_option('#target-dcp',profiles[0].name)
                 p.click('fieldset details summary')
                 p.locator('fieldset details select').first.select_option(value='builtin/xiaomi14u_wide.dcp')
                 p.click('#develop')

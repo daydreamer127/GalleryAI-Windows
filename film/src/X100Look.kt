@@ -69,9 +69,8 @@ class X100Look(
             "sepia",
         )
 
-        fun load(file: File): X100Look = decode(file.readBytes(), file.nameWithoutExtension)
 
-        fun decode(bytes: ByteArray, name: String): X100Look {
+        internal fun decode(bytes: ByteArray, name: String, mapping: LeicaM240Look.AdobeMapping): X100Look {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = ByteArray(8)
             buf.get(magic)
@@ -95,16 +94,13 @@ class X100Look(
             val hgLen = 1 + HUE_GAIN_HUES * HUE_GAIN_YS + 3 * HUE_GAIN_HUES * HUE_RES_YK * HUE_RES_CK
             val hgAll = readFloats(buf, hgLen)
 
-            val hd = buf.int
-            val sd = buf.int
-            val t1 = buf.float
-            val t2 = buf.float
-            val n = hd * sd * 3
-            val tb1 = readFloats(buf, n)
-            val tb2 = readFloats(buf, n)
-            require(!buf.hasRemaining()) {
-                "尾部残留 ${buf.remaining()} 字节（$name），资产损坏或字段顺序变了"
-            }
+            require(version in 1..2)
+            val hd = mapping.hueDivisions
+            val sd = mapping.satDivisions
+            val t1 = mapping.illuminant1Kelvin
+            val t2 = mapping.illuminant2Kelvin
+            val tb1 = mapping.hueSat1
+            val tb2 = mapping.hueSat2
 
             val gmodIdentity = gm.take(9).all { it == 0f } && gm.drop(9).all { it == 256f }
             val hasHg = hgAll[0] != 0f
