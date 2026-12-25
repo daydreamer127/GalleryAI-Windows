@@ -2,10 +2,6 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if (Test-Path out) { throw "Move your previous out directory before building to avoid mixing local resources." }
 if (!$env:JAVA_HOME) { throw "Set JAVA_HOME to JDK 21" }
-npm.cmd ci
-if ($LASTEXITCODE) { throw "npm ci failed" }
-npm.cmd run build
-if ($LASTEXITCODE) { throw "Vite build failed" }
 Push-Location native
 try {
     cargo build --locked --release --target x86_64-pc-windows-msvc

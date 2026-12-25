@@ -1,20 +1,8 @@
-// Single-job local renderer. No paths or process arguments come from the web page.
+// Local LibRaw and JVM pipes.
 use std::{
     io::{self, Read},
     process::{Command, Stdio},
-    sync::atomic::{AtomicUsize, Ordering},
 };
-use tiny_http::{Header, Method, Request, Response};
-
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-static RENDER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-struct Slot;
-impl Drop for Slot {
-    fn drop(&mut self) {
-        ACTIVE.fetch_sub(1, Ordering::Release);
-    }
-}
-
 static JVM: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
 fn hide(cmd: &mut Command) {
     #[cfg(windows)]
@@ -25,7 +13,7 @@ fn hide(cmd: &mut Command) {
     #[cfg(not(windows))]
     let _ = cmd;
 }
-fn decoder(req: &mut Request, dir: &std::path::Path, mode: &str) -> io::Result<Vec<u8>> {
+fn decoder(req: &mut &[u8], dir: &std::path::Path, mode: &str) -> io::Result<Vec<u8>> {
     if !matches!(mode, "sensor" | "camera" | "auto") {
         return Err(io::Error::other("RAW 模式无效"));
     }
@@ -37,7 +25,7 @@ fn decoder(req: &mut Request, dir: &std::path::Path, mode: &str) -> io::Result<V
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    let sent = io::copy(req.as_reader(), &mut child.stdin.take().unwrap());
+    let sent = io::copy(req, &mut child.stdin.take().unwrap());
     let output = child.wait_with_output()?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
@@ -55,13 +43,13 @@ fn decoder(req: &mut Request, dir: &std::path::Path, mode: &str) -> io::Result<V
 
 fn dispatch(
     child: &mut std::process::Child,
-    req: &mut Request,
+    req: &mut &[u8],
 ) -> io::Result<Result<Vec<u8>, String>> {
     use std::io::Write;
-    let size = req.body_length().unwrap() as u32;
+    let size = req.len() as u32;
     let pipe = child.stdin.as_mut().unwrap();
     pipe.write_all(&size.to_be_bytes())?;
-    if io::copy(req.as_reader(), pipe)? != size as u64 {
+    if io::copy(req, pipe)? != size as u64 {
         return Err(io::Error::other("显影数据不完整"));
     }
     pipe.flush()?;
@@ -79,16 +67,8 @@ fn dispatch(
     }
     Ok(Ok(data))
 }
-fn run(req: &mut Request) -> io::Result<Vec<u8>> {
+fn run(req: &mut &[u8]) -> io::Result<Vec<u8>> {
     let dir = std::env::current_exe()?.parent().unwrap().join("film");
-    if let Some(header) = req.headers().iter().find(|h| h.field.equiv("X-JTL")) {
-        let spec = header.value.as_str().to_owned();
-        return crate::jtl::render(req, &spec);
-    }
-    if let Some(header) = req.headers().iter().find(|h| h.field.equiv("X-Raw")) {
-        let mode = header.value.as_str().to_owned();
-        return decoder(req, &dir, &mode);
-    }
     let mut slot = JVM.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(child) = slot.as_mut() {
         if child.try_wait()?.is_some() {
@@ -128,38 +108,161 @@ fn run(req: &mut Request) -> io::Result<Vec<u8>> {
         }
     }
 }
-pub fn handle(mut req: Request, host: &str) {
-    let matches = |name: &'static str, value: &str| {
-        req.headers()
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+pub fn ext(p: &Path) -> String {
+    p.extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase()
+}
+pub fn raw(p: &Path) -> bool {
+    matches!(
+        ext(p).as_str(),
+        "dng"
+            | "cr2"
+            | "cr3"
+            | "nef"
+            | "arw"
+            | "raf"
+            | "rw2"
+            | "orf"
+            | "3fr"
+            | "raw"
+            | "pef"
+            | "srw"
+            | "nrw"
+            | "iiq"
+    )
+}
+pub fn render(
+    p: &Path,
+    e: &str,
+    l: &str,
+    src: Option<PathBuf>,
+    dst: Option<PathBuf>,
+    ev: i32,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    if e == "jtl" {
+        return Ok(crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?);
+    }
+    for p in src.iter().chain(dst.iter()) {
+        if !crate::profile(p) {
+            return Err("DCP 不可用，请重新导入".into());
+        }
+    }
+    if src.is_none() && dst.is_none() {
+        return Err("请先选择 DCP".into());
+    }
+    let mut wb = [1f32; 3];
+    let (w, h, rgb) = if raw(p) {
+        let bytes = fs::read(p)?;
+        let mut b = decoder(
+            &mut &bytes[..],
+            &std::env::current_exe()?.parent().unwrap().join("film"),
+            if src.is_some() { "sensor" } else { "camera" },
+        )?;
+        if b.len() < 24 || &b[..4] != b"RAW1" {
+            return Err("RAW 解码失败".into());
+        }
+        for i in 0..3 {
+            wb[i] = f32::from_le_bytes(b[12 + i * 4..16 + i * 4].try_into()?)
+        }
+        let w = u32::from_le_bytes(b[4..8].try_into()?);
+        let h = u32::from_le_bytes(b[8..12].try_into()?);
+        b.drain(..24);
+        (w, h, b)
+    } else {
+        let im = image::open(p)?.to_rgb16();
+        let v = im
             .iter()
-            .any(|h| h.field.equiv(name) && h.value.as_str() == value)
+            .flat_map(|v| {
+                let x = *v as f32 / 65535.;
+                let y = if x <= 0.04045 {
+                    x / 12.92
+                } else {
+                    ((x + 0.055) / 1.055).powf(2.4)
+                };
+                ((y * 65535.).round() as u16).to_le_bytes()
+            })
+            .collect::<Vec<_>>();
+        (im.width(), im.height(), v)
     };
-    if req.method() != &Method::Post
-        || !matches("Host", host)
-        || !matches("Origin", &format!("http://{host}"))
-        || !matches("Content-Type", "application/octet-stream")
-        || !matches("X-GalleryAI", "film-v1")
-        || !matches!(req.body_length(), Some(32..=550_000_000))
-    {
-        let _ = req.respond(Response::empty(403));
-        return;
+    if w as u64 * h as u64 > 80000000 || rgb.len() != w as usize * h as usize * 6 {
+        return Err("图像尺寸异常".into());
     }
-    let slot = Slot;
-    if ACTIVE.fetch_add(1, Ordering::AcqRel) >= 5 {
-        let _ =
-            req.respond(Response::from_string("请等待上一张照片完成显影").with_status_code(409));
-        return;
+    let mut packet = vec![];
+    let mut field = |b: &[u8]| {
+        packet.extend((b.len() as u32).to_be_bytes());
+        packet.extend_from_slice(b)
+    };
+    let bias = ev as f32 / 3. - if raw(p) && src.is_some() { 0. } else { 0.935 };
+    field(
+        format!(
+            "{e}\n{l}\n\n{w},{h},{},{},{},{bias},1,0,0,0,0,0,1",
+            wb[0], wb[1], wb[2]
+        )
+        .as_bytes(),
+    );
+    for path in [src.filter(|_| raw(p)), dst] {
+        if let Some(path) = path {
+            if fs::metadata(&path)?.len() > 32000000 {
+                return Err("DCP 超过 32 MB".into());
+            }
+            field(&fs::read(path)?)
+        } else {
+            field(&[])
+        }
     }
-    std::thread::spawn(move || {
-        let _slot = slot;
-        let _guard = RENDER.lock().unwrap_or_else(|err| err.into_inner());
-        let response = match run(&mut req) {
-            Ok(bytes) => Response::from_data(bytes),
-            Err(e) => Response::from_string(e.to_string()).with_status_code(422),
-        };
-        drop(_guard);
-        let _ = req.respond(
-            response.with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
+    packet.extend(rgb);
+    let b = run(&mut &packet[..])?;
+    let pix = b
+        .chunks_exact(4)
+        .map(|a| (f32::from_le_bytes(a.try_into().unwrap()).clamp(0., 1.) * 65535.).round() as u16)
+        .collect();
+    let im = image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_raw(w, h, pix)
+        .ok_or("显影数据异常")?;
+    let mut out = io::Cursor::new(vec![]);
+    im.write_to(&mut out, image::ImageFormat::Tiff)?;
+    Ok(out.into_inner())
+}
+pub fn preview(path: &Path) -> Result<tempfile::NamedTempFile, String> {
+    let make = || -> Result<_, Box<dyn std::error::Error>> {
+        let mut cmd = Command::new(
+            std::env::current_exe()?
+                .with_file_name("film")
+                .join("raw.exe"),
         );
-    });
+        hide(&mut cmd);
+        let out = cmd.arg("camera").stdin(fs::File::open(path)?).output()?;
+        let b = &out.stdout;
+        if !out.status.success() || b.len() < 24 || &b[..4] != b"RAW1" {
+            return Err("无法读取 RAW".into());
+        }
+        let w = u32::from_le_bytes(b[4..8].try_into()?);
+        let h = u32::from_le_bytes(b[8..12].try_into()?);
+        if w == 0
+            || h == 0
+            || w as u64 * h as u64 > 80000000
+            || b.len() != 24 + w as usize * h as usize * 6
+        {
+            return Err("RAW 尺寸异常".into());
+        }
+        let step = w.max(h).div_ceil(1800);
+        let pic =
+            image::RgbImage::from_fn(w / step.max(1).min(w), h / step.max(1).min(h), |x, y| {
+                let offset = 24 + ((y * step * w + x * step) * 6) as usize;
+                image::Rgb(std::array::from_fn(|i| {
+                    let pos = offset + 2 * i;
+                    let a = u16::from_le_bytes([b[pos], b[pos + 1]]) as f32 / 65535.;
+                    (255. * a.powf(1. / 2.2)) as u8
+                }))
+            });
+        let mut tmp = tempfile::Builder::new().suffix(".jpg").tempfile()?;
+        pic.write_to(&mut tmp, image::ImageFormat::Jpeg)?;
+        Ok(tmp)
+    };
+    make().map_err(|e| e.to_string())
 }

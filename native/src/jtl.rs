@@ -6,9 +6,8 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-use tiny_http::Request;
 
-pub fn render(req: &mut Request, spec: &str) -> io::Result<Vec<u8>> {
+pub fn render(path: &std::path::Path, spec: &str) -> io::Result<Vec<u8>> {
     let invalid = || io::Error::other("不支持的 JTL 模式或文件类型");
     let mut fields = spec.split('/');
     let flag = match fields.next() {
@@ -74,11 +73,9 @@ pub fn render(req: &mut Request, spec: &str) -> io::Result<Vec<u8>> {
     let input = work.path().join(format!("photo.{ext}"));
     let out = work.path().join("result");
     fs::create_dir(&out)?;
-    let len = req.body_length().unwrap_or(0);
-    let copied = io::copy(
-        &mut req.as_reader().take(550_000_000),
-        &mut fs::File::create(&input)?,
-    )?;
+    let file = fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let copied = io::copy(&mut file.take(550_000_000), &mut fs::File::create(&input)?)?;
     if copied != len as u64 {
         return Err(invalid());
     }
