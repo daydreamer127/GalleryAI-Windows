@@ -143,7 +143,9 @@ pub fn render(
     l: &str,
     src: Option<PathBuf>,
     dst: Option<PathBuf>,
-    ev: i32,
+    settings: &crate::controls::Settings,
+    hdr: bool,
+    preview: bool,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if e == "jtl" {
         return Ok(crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?);
@@ -193,15 +195,49 @@ pub fn render(
     if w as u64 * h as u64 > 80000000 || rgb.len() != w as usize * h as usize * 6 {
         return Err("图像尺寸异常".into());
     }
-    let mut packet = vec![];
+    let (w, h, rgb) = if preview && w.max(h) > 1920 {
+        // Average the linear sensor samples before running the full film pipeline.
+        let step = w.max(h).div_ceil(1920);
+        let dw = w.div_ceil(step);
+        let dh = h.div_ceil(step);
+        let mut reduced = Vec::with_capacity((dw * dh * 6) as usize);
+        for row in 0..dh {
+            for col in 0..dw {
+                let mut sum = [0u64; 3];
+                let mut count = 0;
+                for y in row * step..((row + 1) * step).min(h) {
+                    for x in col * step..((col + 1) * step).min(w) {
+                        let offset = ((y * w + x) * 6) as usize;
+                        for (c, total) in sum.iter_mut().enumerate() {
+                            let i = offset + 2 * c;
+                            *total += u16::from_le_bytes([rgb[i], rgb[i + 1]]) as u64;
+                        }
+                        count += 1;
+                    }
+                }
+                for value in sum {
+                    reduced.extend(((value / count) as u16).to_le_bytes())
+                }
+            }
+        }
+        (dw, dh, reduced)
+    } else {
+        (w, h, rgb)
+    };
+    let mut packet = Vec::with_capacity(rgb.len() + 8192);
     let mut field = |b: &[u8]| {
         packet.extend((b.len() as u32).to_be_bytes());
         packet.extend_from_slice(b)
     };
-    let bias = ev as f32 / 3. - if raw(p) && src.is_some() { 0. } else { 0.935 };
+    let options = settings.wire();
+    let noise = settings.value("noise");
+    let kernel = settings.value("kernel");
+    let edge = u8::from(settings.value("edge") == "true");
+    let want_gain = u8::from(hdr);
+    let bias = -if raw(p) && src.is_some() { 0. } else { 0.935 };
     field(
         format!(
-            "{e}\n{l}\n\n{w},{h},{},{},{},{bias},1,0,0,0,0,0,1",
+            "{e}\n{l}\n{options}\n{w},{h},{},{},{},{bias},1,0,{noise},{kernel},{want_gain},0,1,{edge}",
             wb[0], wb[1], wb[2]
         )
         .as_bytes(),
@@ -218,6 +254,27 @@ pub fn render(
     }
     packet.extend(rgb);
     let b = run(&mut &packet[..])?;
+    drop(packet);
+    let n = w as usize * h as usize * 12;
+    if hdr {
+        let map_size = (w / 2 * h / 2 * 3) as usize;
+        if w < 2 || h < 2 || b.len() != n + map_size {
+            return Err("HDR 增益图尺寸异常".into());
+        }
+        let map = image::RgbImage::from_raw(w / 2, h / 2, b[n..].to_vec()).ok_or("增益图无效")?;
+        let rgb = b[..n]
+            .chunks_exact(4)
+            .map(|c| (f32::from_le_bytes(c.try_into().unwrap()) * 255.).round() as u8)
+            .collect();
+        let mut base = image::RgbImage::from_raw(w, h, rgb).ok_or("底图无效")?;
+        if preview {
+            crate::hdr::proof(&mut base, &map);
+            let mut out = io::Cursor::new(Vec::new());
+            base.write_to(&mut out, image::ImageFormat::Png)?;
+            return Ok(out.into_inner());
+        }
+        return Ok(crate::hdr::encode(&base, &map)?);
+    }
     let pix = b
         .chunks_exact(4)
         .map(|a| (f32::from_le_bytes(a.try_into().unwrap()).clamp(0., 1.) * 65535.).round() as u16)
