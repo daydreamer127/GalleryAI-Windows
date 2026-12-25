@@ -143,12 +143,19 @@ pub fn render(
     l: &str,
     src: Option<PathBuf>,
     dst: Option<PathBuf>,
+    crop: crate::crop::Crop,
     settings: &crate::controls::Settings,
     hdr: bool,
     preview: bool,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if e == "jtl" {
-        return Ok(crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?);
+        let result = crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?;
+        if crop == Default::default() {
+            return Ok(result);
+        }
+        return Ok(crate::crop::tiff(
+            crop.apply(image::load_from_memory(&result)?),
+        )?);
     }
     for p in src.iter().chain(dst.iter()) {
         if !crate::profile(p) {
@@ -177,7 +184,7 @@ pub fn render(
         b.drain(..24);
         (w, h, b)
     } else {
-        let im = image::open(p)?.to_rgb16();
+        let im = crate::crop::oriented(p)?.to_rgb16();
         let v = im
             .iter()
             .flat_map(|v| {
@@ -266,7 +273,21 @@ pub fn render(
             .chunks_exact(4)
             .map(|c| (f32::from_le_bytes(c.try_into().unwrap()) * 255.).round() as u8)
             .collect();
-        let mut base = image::RgbImage::from_raw(w, h, rgb).ok_or("底图无效")?;
+        let base = image::RgbImage::from_raw(w, h, rgb).ok_or("底图无效")?;
+        let (x, y, cw, ch) = crop.bounds(w, h);
+        if cw < 2 || ch < 2 {
+            return Err("HDR 裁剪尺寸过小".into());
+        }
+        let (mut base, map) = if cw == w && ch == h {
+            (base, map)
+        } else {
+            (
+                image::imageops::crop_imm(&base, x, y, cw, ch).to_image(),
+                image::RgbImage::from_fn(cw / 2, ch / 2, |i, j| {
+                    *map.get_pixel((x / 2 + i).min(w / 2 - 1), (y / 2 + j).min(h / 2 - 1))
+                }),
+            )
+        };
         if preview {
             crate::hdr::proof(&mut base, &map);
             let mut out = io::Cursor::new(Vec::new());
@@ -281,9 +302,9 @@ pub fn render(
         .collect();
     let im = image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_raw(w, h, pix)
         .ok_or("显影数据异常")?;
-    let mut out = io::Cursor::new(vec![]);
-    im.write_to(&mut out, image::ImageFormat::Tiff)?;
-    Ok(out.into_inner())
+    Ok(crate::crop::tiff(
+        crop.apply(image::DynamicImage::ImageRgb16(im)),
+    )?)
 }
 pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
     let make = || -> Result<_, Box<dyn std::error::Error>> {

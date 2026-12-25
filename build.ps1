@@ -27,3 +27,8 @@ if (!(Test-Path out/film/runtime)) {
     & "$env:JAVA_HOME/bin/jlink.exe" --add-modules java.base,java.logging,java.desktop,jdk.unsupported,jdk.charsets --output out/film/runtime
     if ($LASTEXITCODE) { throw "jlink failed" }
 }
+python ai/runtime.py out/film/ort.jar
+if ($LASTEXITCODE) { throw "ONNX Runtime packaging failed" }
+kotlinc.bat -jvm-target 21 -cp out/film/ort.jar ai/Classifier.kt -d out/film/classifier.jar
+if ($LASTEXITCODE) { throw "AI classification build failed" }
+Copy-Item public/mobilenet.onnx out/film/

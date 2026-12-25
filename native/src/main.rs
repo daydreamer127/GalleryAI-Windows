@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
+mod catalog;
 mod controls;
+mod crop;
 mod film;
 mod hdr;
 mod jtl;
+mod search_input;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
@@ -14,7 +17,14 @@ struct Gallery {
     index: usize,
     favorites: std::collections::BTreeSet<PathBuf>,
     favorites_only: bool,
-    favorite_indices: Vec<usize>,
+    visible: Vec<usize>,
+    search: Entity<search_input::TextInput>,
+    query: String,
+    tags: catalog::Index,
+    indexing: bool,
+    cropping: bool,
+    crop: crop::Crop,
+    cropped: Option<std::sync::Arc<RenderImage>>,
     profiles: Vec<PathBuf>,
     source: usize,
     target: usize,
@@ -79,7 +89,17 @@ fn collect(paths: Vec<PathBuf>, dcps: bool) -> Vec<PathBuf> {
     items
 }
 impl Gallery {
-    fn new() -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let search = search_input::create(cx);
+        cx.observe(&search, |s, field, cx| {
+            let query = field.read(cx).content.trim().to_lowercase();
+            if s.query != query {
+                s.query = query;
+                s.filter();
+                cx.notify()
+            }
+        })
+        .detach();
         let data: serde_json::Value =
             serde_json::from_str(include_str!("../../src/film.json")).unwrap();
         let mut modes = vec![];
@@ -117,7 +137,14 @@ impl Gallery {
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_default(),
             favorites_only: false,
-            favorite_indices: Vec::new(),
+            visible: vec![],
+            search,
+            query: String::new(),
+            tags: catalog::load(),
+            indexing: false,
+            cropping: false,
+            crop: Default::default(),
+            cropped: None,
             profiles,
             source: 0,
             target: 0,
@@ -134,13 +161,78 @@ impl Gallery {
             busy: false,
         }
     }
-    fn refresh_favorites(&mut self) {
-        self.favorite_indices = self
+    fn filter(&mut self) {
+        self.visible = self
             .photos
             .iter()
             .enumerate()
-            .filter_map(|(index, path)| self.favorites.contains(path).then_some(index))
-            .collect();
+            .filter_map(|(i, p)| {
+                if self.favorites_only && !self.favorites.contains(p) {
+                    return None;
+                }
+                if self.query.is_empty() {
+                    return Some(i);
+                }
+                let tags = self.tags.get(p).map(|v| v.2.as_str()).unwrap_or("");
+                let text = format!("{} {}", name(p), tags).to_lowercase();
+                self.query
+                    .split_whitespace()
+                    .all(|word| text.contains(word))
+                    .then_some(i)
+            })
+            .collect()
+    }
+    fn classify(&mut self, cx: &mut Context<Self>) {
+        if self.indexing || self.photos.is_empty() {
+            return;
+        }
+        self.indexing = true;
+        let paths = self.photos.clone();
+        let index = self.tags.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { catalog::classify(paths, index) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.indexing = false;
+                match result {
+                    Ok((tags, failed)) => {
+                        s.tags = tags;
+                        s.filter();
+                        s.msg = format!("AI 索引完成 · 跳过 {failed} 张")
+                    }
+                    Err(e) => s.msg = format!("AI 索引失败 · {e}"),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn update_crop(&mut self, cx: &mut Context<Self>) {
+        if let Some(old) = self.cropped.take() {
+            cx.drop_image(old, None)
+        }
+        if let Some(old) = self.histogram.take() {
+            cx.drop_image(old, None)
+        }
+        if self.result.is_some() || self.crop == Default::default() {
+            return;
+        }
+        let Some(pic) = &self.preview else { return };
+        let size = pic.size(0);
+        let stride = size.width.0 as u32;
+        let (x, y, w, h) = self.crop.bounds(stride, size.height.0 as u32);
+        let bytes = pic.as_bytes(0).unwrap();
+        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+        for row in y..y + h {
+            let start = ((row * stride + x) * 4) as usize;
+            pixels.extend_from_slice(&bytes[start..start + w as usize * 4])
+        }
+        let buf = image::RgbaImage::from_raw(w, h, pixels).unwrap();
+        self.cropped = Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(
+            buf,
+        )])));
     }
     fn toggle_favorite(&mut self) -> std::io::Result<()> {
         let Some(photo) = self.photos.get(self.index) else {
@@ -158,10 +250,12 @@ impl Gallery {
         file.as_file_mut().sync_all()?;
         file.persist(path).map_err(|e| e.error)?;
         self.favorites = next;
-        self.refresh_favorites();
+        self.filter();
         Ok(())
     }
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.crop = Default::default();
+        self.update_crop(cx);
         self.preview = None;
         let path = self.photos[self.index].clone();
         self.msg = format!(
@@ -176,11 +270,13 @@ impl Gallery {
         if let Some(old) = self.histogram.take() {
             cx.drop_image(old, None)
         }
-        self.requested = Some(path.clone());
         self.preview = None;
+        self.update_crop(cx);
+        self.requested = Some(path.clone());
         if let Some(i) = self.cache.iter().position(|(p, _)| p == &path) {
             let pair = self.cache.remove(i).unwrap();
             self.preview = Some(pair.1.clone());
+            self.update_crop(cx);
             self.cache.push_front(pair);
             return;
         }
@@ -204,6 +300,7 @@ impl Gallery {
                     match res {
                         Ok(im) => {
                             s.preview = Some(im.clone());
+                            s.update_crop(cx);
                             s.cache.push_front((path, im));
                             if s.cache.len() > 3 {
                                 if let Some((_, old)) = s.cache.pop_back() {
@@ -256,7 +353,7 @@ impl Gallery {
                         }
                         s.proof = None;
                         s.photos = list;
-                        s.refresh_favorites();
+                        s.filter();
                         s.index = 0;
                         s.result = None;
                         s.load(cx)
@@ -267,7 +364,7 @@ impl Gallery {
         })
         .detach()
     }
-    fn develop(&mut self, hdr: bool, preview: bool, cx: &mut Context<Self>) {
+    fn develop(&mut self, hdr: bool, preview: bool, copy_only: bool, cx: &mut Context<Self>) {
         let Some(p) = self.photos.get(self.index).cloned() else {
             return;
         };
@@ -277,6 +374,7 @@ impl Gallery {
         let get = |n: usize| self.profiles.get(n.wrapping_sub(1)).cloned();
         let (src, dst) = (get(self.source), get(self.target));
         let settings = self.settings.clone();
+        let crop = self.crop;
         if hdr && !settings.hdr(&e) {
             return;
         }
@@ -288,8 +386,13 @@ impl Gallery {
                 .background_executor()
                 .spawn(async move {
                     (|| -> Result<(PathBuf, Option<tempfile::NamedTempFile>), String> {
-                        let b = film::render(&p, &e, &l, src, dst, &settings, hdr, preview)
-                            .map_err(|x| x.to_string())?;
+                        let b = if copy_only {
+                            crop::tiff(crop.apply(crop::oriented(&p).map_err(|e| e.to_string())?))
+                                .map_err(|e| e.to_string())?
+                        } else {
+                            film::render(&p, &e, &l, src, dst, crop, &settings, hdr, preview)
+                                .map_err(|x| x.to_string())?
+                        };
                         if preview {
                             let mut file = tempfile::Builder::new()
                                 .suffix(if hdr { ".png" } else { ".tif" })
@@ -302,10 +405,17 @@ impl Gallery {
                             .map_err(|x| x.to_string())?;
                         f.write_all(&b).map_err(|x| x.to_string())?;
                         for i in 1..10000 {
-                            let path = p.with_file_name(format!(
-                                "{}-{e}-{l}-{i}.{extension}",
-                                p.file_stem().unwrap().to_string_lossy()
-                            ));
+                            let path = if copy_only {
+                                p.with_file_name(format!(
+                                    "{}-crop-{i}.tif",
+                                    p.file_stem().unwrap().to_string_lossy()
+                                ))
+                            } else {
+                                p.with_file_name(format!(
+                                    "{}-{e}-{l}-{i}.{extension}",
+                                    p.file_stem().unwrap().to_string_lossy()
+                                ))
+                            };
                             if path.exists() {
                                 continue;
                             }
@@ -320,6 +430,7 @@ impl Gallery {
                 s.busy = false;
                 match r {
                     Ok((p, temp)) => {
+                        s.cropping = false;
                         s.proof = temp;
                         s.msg = if preview {
                             if hdr {
@@ -331,8 +442,8 @@ impl Gallery {
                         } else {
                             format!("已保存到原目录 · {}", name(&p))
                         };
-                        s.request(p.clone(), cx);
-                        s.result = Some(p);
+                        s.result = Some(p.clone());
+                        s.request(p, cx);
                         s.before = false
                     }
                     Err(e) => s.msg = e,
@@ -363,7 +474,7 @@ impl Gallery {
                 }
                 match id {
                     0..=2 => s.pick(id, cx),
-                    3 => s.develop(false, false, cx),
+                    3 => s.develop(false, false, false, cx),
                     4 => {
                         s.before = !s.before;
                         let p = if s.before {
@@ -379,9 +490,9 @@ impl Gallery {
                     6 => s.target = (s.target + 1) % (s.profiles.len() + 1),
                     7 => s.tuning = !s.tuning,
                     8 => s.settings = Default::default(),
-                    900_000_000 => s.develop(false, true, cx),
-                    900_000_001 => s.develop(true, true, cx),
-                    900_000_002 => s.develop(true, false, cx),
+                    900_000_000 => s.develop(false, true, false, cx),
+                    900_000_001 => s.develop(true, true, false, cx),
+                    900_000_002 => s.develop(true, false, false, cx),
                     910_000_000..=910_000_999 => {
                         let n = id - 910_000_000;
                         let row = &controls::options(&s.modes[s.engine].0, s.look)[n / 4];
@@ -392,7 +503,29 @@ impl Gallery {
                             s.msg = format!("保存收藏失败 · {e}");
                         }
                     }
-                    999_999_999 => s.favorites_only = !s.favorites_only,
+                    999_999_999 => {
+                        s.favorites_only = !s.favorites_only;
+                        s.filter()
+                    }
+                    920_000_000 => s.classify(cx),
+                    920_000_001 => {
+                        s.cropping = !s.cropping;
+                        if s.cropping {
+                            s.before = true;
+                            s.result = None;
+                            s.proof = None;
+                            if let Some(p) = s.photos.get(s.index).cloned() {
+                                s.request(p, cx)
+                            }
+                        } else {
+                            s.update_crop(cx)
+                        }
+                    }
+                    920_000_002 => s.develop(false, false, true, cx),
+                    920_000_010..=920_000_024 => {
+                        s.crop.edit(id - 920_000_010);
+                        s.update_crop(cx)
+                    }
                     10..=99 if s.engine == id - 10 => return,
                     10..=99 => {
                         s.settings = Default::default();
@@ -444,11 +577,7 @@ impl Render for Gallery {
                 .py_3()
                 .child(title)
         };
-        let listed = if self.favorites_only {
-            self.favorite_indices.len()
-        } else {
-            self.photos.len()
-        };
+        let listed = self.visible.len();
         let favorite = p.is_some_and(|path| self.favorites.contains(path));
         let left = div()
             .flex()
@@ -458,6 +587,20 @@ impl Render for Gallery {
             .bg(rgb(0x182128))
             .rounded_2xl()
             .p_2()
+            .child(self.search.clone())
+            .child(
+                self.btn(
+                    920_000_000,
+                    if self.indexing {
+                        "正在识别…"
+                    } else {
+                        "AI 分类与索引"
+                    }
+                    .into(),
+                    false,
+                    cx,
+                ),
+            )
             .child(section(format!(
                 "{} / {listed}",
                 if self.favorites_only {
@@ -486,11 +629,7 @@ impl Render for Gallery {
                     cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
                         range
                             .map(|row| {
-                                let i = if s.favorites_only {
-                                    s.favorite_indices[row]
-                                } else {
-                                    row
-                                };
+                                let i = s.visible[row];
                                 let label = name(&s.photos[i]);
                                 let label = if s.favorites.contains(&s.photos[i]) {
                                     format!("★ {label}")
@@ -523,112 +662,165 @@ impl Render for Gallery {
                 .map(name)
                 .unwrap_or("未选".into())
         };
-        if !j {
-            right = right
-                .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
-                .child(self.btn(
-                    6,
-                    if e.starts_with("fuji") && self.target == 0 {
-                        "目标 · 富士原版内嵌校准".into()
+        if p.is_some() {
+            right = right.child(
+                self.btn(
+                    920_000_001,
+                    if self.cropping {
+                        "完成裁剪"
+                    } else if self.crop != Default::default() {
+                        "调整裁剪 · 已应用"
                     } else {
-                        format!("目标 DCP · {}", label(self.target))
-                    },
-                    false,
+                        "裁剪"
+                    }
+                    .into(),
+                    self.cropping,
+                    cx,
+                ),
+            );
+        }
+        if self.cropping {
+            let mut ratios = div().flex().flex_wrap().gap_1();
+            for (i, (label, _, _)) in crop::RATIOS.iter().enumerate() {
+                ratios = ratios.child(self.btn(
+                    920_000_010 + i,
+                    label.to_string(),
+                    i == self.crop.ratio,
                     cx,
                 ))
-                .child(
-                    self.btn(
-                        7,
-                        if self.tuning {
-                            "返回风格"
-                        } else {
-                            "显影参数"
-                        }
-                        .into(),
-                        self.tuning,
-                        cx,
-                    ),
-                )
-        }
-        if self.tuning && !j {
-            let rows = controls::options(e, self.look);
-            let mut pane = div()
-                .id(("params", self.engine))
-                .overflow_y_scroll()
-                .flex_1()
-                .min_h_0();
-            let mut display = self.settings.clone();
-            for (i, o) in rows.iter().enumerate() {
-                let value = display.adjust(o, 0);
-                let id = 910_000_000 + i * 4;
-                let mut row = div().flex().gap_1();
-                let wide =
-                    o["items"].as_array().is_some_and(|v| v.len() > 12) || o["step"].is_number();
-                for (offset, caption) in ["−10", "−", "+", "+10"].iter().enumerate() {
-                    if wide || offset == 1 || offset == 2 {
-                        row = row.child(self.btn(id + offset, caption.to_string(), false, cx))
-                    }
-                }
-                pane = pane.child(
+            }
+            right = right.child(section("比例".into())).child(ratios);
+            for (i, title) in [
+                format!("缩放 {:.1}×", 1. + self.crop.zoom as f32 / 10.),
+                format!("水平 {}", self.crop.x),
+                format!("垂直 {}", self.crop.y),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                right = right.child(
                     div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
                         .py_2()
-                        .text_sm()
-                        .child(format!("{}   {}", o["t"].as_str().unwrap(), value))
-                        .child(row),
-                );
-            }
-            right = right
-                .child(self.btn(8, "重置参数".into(), false, cx))
-                .child(pane);
-        } else {
-            right = right.child(section(format!("引擎  /  {}", self.modes[self.engine].1)));
-            let mut engines = div().flex().flex_wrap().gap_1();
-            for (i, m) in self.modes.iter().enumerate() {
-                engines = engines.child(
-                    self.btn(
-                        i + 10,
-                        match m.0.as_str() {
-                            "jtl" => "JTL",
-                            "fuji_x100vi" => "X100VI",
-                            "hasselblad_x2d" => "哈苏 X2D",
-                            "fotufilm" => "FotuFilm",
-                            "arri_logc3" => "ARRI",
-                            "leica_llog" => "L-Log",
-                            "oppo_x9u_master" => "OPPO",
-                            "leica_m240p" => "M240",
-                            "leica_m10r" => "M10-R",
-                            "leica_m9" => "M9",
-                            _ => &m.1,
-                        }
-                        .to_string(),
-                        i == self.engine,
-                        cx,
-                    ),
+                        .child(self.btn(920_000_018 + i * 2, "−".into(), false, cx))
+                        .child(title)
+                        .child(self.btn(920_000_019 + i * 2, "+".into(), false, cx)),
                 )
             }
-            right = right
-                .child(engines)
-                .child(section(format!("胶片与风格    /    {}", looks.len())))
-                .child(
-                    uniform_list(
-                        ("looks", self.engine),
-                        looks.len(),
-                        cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                            range
-                                .map(|i| {
-                                    div().h(px(42.)).child(s.btn(
-                                        100 + i,
-                                        s.modes[s.engine].2[i].1.clone(),
-                                        i == s.look,
-                                        cx,
-                                    ))
-                                })
-                                .collect::<Vec<_>>()
-                        }),
+            right = right.child(self.btn(920_000_024, "重置裁剪".into(), false, cx));
+            if p.is_some_and(|path| !film::raw(path)) {
+                right = right.child(self.btn(920_000_002, "保存裁剪副本".into(), true, cx))
+            }
+        } else {
+            if !j {
+                right = right
+                    .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
+                    .child(self.btn(
+                        6,
+                        if e.starts_with("fuji") && self.target == 0 {
+                            "目标 · 富士原版内嵌校准".into()
+                        } else {
+                            format!("目标 DCP · {}", label(self.target))
+                        },
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        self.btn(
+                            7,
+                            if self.tuning {
+                                "返回风格"
+                            } else {
+                                "显影参数"
+                            }
+                            .into(),
+                            self.tuning,
+                            cx,
+                        ),
                     )
+            }
+            if self.tuning && !j {
+                let rows = controls::options(e, self.look);
+                let mut pane = div()
+                    .id(("params", self.engine))
+                    .overflow_y_scroll()
                     .flex_1()
-                    .min_h(px(48.)),
-                );
+                    .min_h_0();
+                let mut display = self.settings.clone();
+                for (i, o) in rows.iter().enumerate() {
+                    let value = display.adjust(o, 0);
+                    let id = 910_000_000 + i * 4;
+                    let mut row = div().flex().gap_1();
+                    let wide = o["items"].as_array().is_some_and(|v| v.len() > 12)
+                        || o["step"].is_number();
+                    for (offset, caption) in ["−10", "−", "+", "+10"].iter().enumerate() {
+                        if wide || offset == 1 || offset == 2 {
+                            row = row.child(self.btn(id + offset, caption.to_string(), false, cx))
+                        }
+                    }
+                    pane = pane.child(
+                        div()
+                            .py_2()
+                            .text_sm()
+                            .child(format!("{}   {}", o["t"].as_str().unwrap(), value))
+                            .child(row),
+                    );
+                }
+                right = right
+                    .child(self.btn(8, "重置参数".into(), false, cx))
+                    .child(pane);
+            } else {
+                right = right.child(section(format!("引擎  /  {}", self.modes[self.engine].1)));
+                let mut engines = div().flex().flex_wrap().gap_1();
+                for (i, m) in self.modes.iter().enumerate() {
+                    engines = engines.child(
+                        self.btn(
+                            i + 10,
+                            match m.0.as_str() {
+                                "jtl" => "JTL",
+                                "fuji_x100vi" => "X100VI",
+                                "hasselblad_x2d" => "哈苏 X2D",
+                                "fotufilm" => "FotuFilm",
+                                "arri_logc3" => "ARRI",
+                                "leica_llog" => "L-Log",
+                                "oppo_x9u_master" => "OPPO",
+                                "leica_m240p" => "M240",
+                                "leica_m10r" => "M10-R",
+                                "leica_m9" => "M9",
+                                _ => &m.1,
+                            }
+                            .to_string(),
+                            i == self.engine,
+                            cx,
+                        ),
+                    )
+                }
+                right = right
+                    .child(engines)
+                    .child(section(format!("胶片与风格    /    {}", looks.len())))
+                    .child(
+                        uniform_list(
+                            ("looks", self.engine),
+                            looks.len(),
+                            cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|i| {
+                                        div().h(px(42.)).child(s.btn(
+                                            100 + i,
+                                            s.modes[s.engine].2[i].1.clone(),
+                                            i == s.look,
+                                            cx,
+                                        ))
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .flex_1()
+                        .min_h(px(48.)),
+                    );
+            }
         }
         let mut stage = div()
             .flex_1()
@@ -639,7 +831,7 @@ impl Render for Gallery {
             .bg(rgb(0x0a1014))
             .rounded_xl()
             .overflow_hidden();
-        if let Some(im) = &self.preview {
+        if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
             stage = stage.child(img(im.clone()).size_full().object_fit(ObjectFit::Contain))
         } else if p.is_none() {
             stage = stage.child(
@@ -663,7 +855,7 @@ impl Render for Gallery {
             stage = stage.child("预览不可用")
         }
         if self.histogram.is_none() {
-            if let Some(pic) = &self.preview {
+            if let Some(pic) = self.cropped.as_ref().or(self.preview.as_ref()) {
                 self.histogram = Some(controls::histogram(pic))
             }
         }
@@ -692,6 +884,13 @@ impl Render for Gallery {
             .flex_col()
             .gap_2()
             .child(stage)
+            .child(
+                div().text_sm().truncate().child(
+                    p.and_then(|p| self.tags.get(p))
+                        .map(|t| t.2.clone())
+                        .unwrap_or_default(),
+                ),
+            )
             .child(tools)
             .child(
                 div()
@@ -809,6 +1008,7 @@ impl Render for Gallery {
 }
 fn main() {
     Application::new().run(|cx| {
+        search_input::bind(cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit()
@@ -825,7 +1025,7 @@ fn main() {
                 ))),
                 ..Default::default()
             },
-            |_, cx| cx.new(|_| Gallery::new()),
+            |_, cx| cx.new(Gallery::new),
         )
         .unwrap();
         cx.activate(true);
