@@ -1,0 +1,1511 @@
+{
+  "engines": {
+    "fuji_x100vi": {
+      "name": "FUJI X100VI",
+      "looks": [
+        {
+          "id": "provia",
+          "label": "PROVIA",
+          "group": "标准"
+        },
+        {
+          "id": "velvia",
+          "label": "VELVIA",
+          "group": "正片"
+        },
+        {
+          "id": "astia",
+          "label": "ASTIA",
+          "group": "正片"
+        },
+        {
+          "id": "classic_chrome",
+          "label": "CLASSIC CHROME",
+          "group": "正片"
+        },
+        {
+          "id": "reala_ace",
+          "label": "REALA ACE",
+          "group": "标准"
+        },
+        {
+          "id": "pro_neg_hi",
+          "label": "PRO Neg. Hi",
+          "group": "负片"
+        },
+        {
+          "id": "pro_neg_std",
+          "label": "PRO Neg. Std",
+          "group": "负片"
+        },
+        {
+          "id": "classic_neg",
+          "label": "CLASSIC NEG",
+          "group": "负片"
+        },
+        {
+          "id": "nostalgic_neg",
+          "label": "NOSTALGIC Neg",
+          "group": "负片"
+        },
+        {
+          "id": "eterna",
+          "label": "ETERNA",
+          "group": "负片"
+        },
+        {
+          "id": "bleach_bypass",
+          "label": "BLEACH BYPASS",
+          "group": "特殊"
+        },
+        {
+          "id": "acros",
+          "label": "ACROS",
+          "group": "黑白"
+        },
+        {
+          "id": "acros_ye",
+          "label": "ACROS+Ye",
+          "group": "黑白"
+        },
+        {
+          "id": "acros_r",
+          "label": "ACROS+R",
+          "group": "黑白"
+        },
+        {
+          "id": "acros_g",
+          "label": "ACROS+G",
+          "group": "黑白"
+        },
+        {
+          "id": "monochrome",
+          "label": "MONOCHROME",
+          "group": "黑白"
+        },
+        {
+          "id": "monochrome_ye",
+          "label": "MONO+Ye",
+          "group": "黑白"
+        },
+        {
+          "id": "monochrome_r",
+          "label": "MONO+R",
+          "group": "黑白"
+        },
+        {
+          "id": "monochrome_g",
+          "label": "MONO+G",
+          "group": "黑白"
+        },
+        {
+          "id": "sepia",
+          "label": "SEPIA",
+          "group": "特殊"
+        }
+      ]
+    },
+    "hasselblad_x2d": {
+      "name": "Hasselblad X2D II 100C",
+      "looks": [
+        {
+          "id": "standard",
+          "label": "标准 · Standard",
+          "group": "标准"
+        },
+        {
+          "id": "saturated",
+          "label": "鲜艳 · Saturated",
+          "group": "负片"
+        },
+        {
+          "id": "extra_contrast",
+          "label": "高对比 · Extra Contrast",
+          "group": "标准"
+        },
+        {
+          "id": "lighten",
+          "label": "柔和 · Lighten",
+          "group": "负片"
+        },
+        {
+          "id": "old_standard",
+          "label": "经典标准 · Old Standard",
+          "group": "标准"
+        },
+        {
+          "id": "reproduction",
+          "label": "真实还原 · Reproduction",
+          "group": "标准"
+        }
+      ]
+    },
+    "fotufilm": {
+      "name": "FotuFilm 物理胶片",
+      "looks": [
+        {
+          "id": "portra400",
+          "label": "Portra 400",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 柯达"
+        },
+        {
+          "id": "ektar100",
+          "label": "Ektar 100",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 柯达"
+        },
+        {
+          "id": "gold200",
+          "label": "Gold 200",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 柯达"
+        },
+        {
+          "id": "ultramax400",
+          "label": "UltraMax 400",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 柯达"
+        },
+        {
+          "id": "kodacolor100",
+          "label": "Kodacolor 100",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 柯达"
+        },
+        {
+          "id": "pro400h",
+          "label": "PRO 400H",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "pro160ns",
+          "label": "PRO 160NS",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "superia200",
+          "label": "Superia 200",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "superia400",
+          "label": "Superia X-TRA 400",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "c200",
+          "label": "C200",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "reala100",
+          "label": "Reala 100",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "reala500d",
+          "label": "Reala 500D",
+          "native": 7,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "verita200d",
+          "label": "VERITA 200D",
+          "native": 5,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "彩色负片 · 富士"
+        },
+        {
+          "id": "lomocolor100",
+          "label": "Color Negative 100",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 其他"
+        },
+        {
+          "id": "phoenix200",
+          "label": "Harman Phoenix 200",
+          "native": 1,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 其他"
+        },
+        {
+          "id": "cinestill400d",
+          "label": "CineStill 400D",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 其他"
+        },
+        {
+          "id": "cinestill800t",
+          "label": "CineStill 800T",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "彩色负片 · 其他"
+        },
+        {
+          "id": "vision500t",
+          "label": "Vision3 500T",
+          "native": 5,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "电影卷"
+        },
+        {
+          "id": "vision250d",
+          "label": "Vision3 250D",
+          "native": 5,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "电影卷"
+        },
+        {
+          "id": "eterna500",
+          "label": "Eterna 500",
+          "native": 7,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "电影卷"
+        },
+        {
+          "id": "eternavivid500",
+          "label": "Eterna Vivid 500",
+          "native": 7,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "电影卷"
+        },
+        {
+          "id": "f64d",
+          "label": "F-64D",
+          "native": 7,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": true,
+          "reflection": false,
+          "group": "电影卷"
+        },
+        {
+          "id": "aerocolor2460",
+          "label": "Aerocolor IV 2460",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            2,
+            4
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "电影卷"
+        },
+        {
+          "id": "provia100f",
+          "label": "Provia 100F",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 富士"
+        },
+        {
+          "id": "velvia50",
+          "label": "Velvia 50",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            1
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 富士"
+        },
+        {
+          "id": "astia100f",
+          "label": "Astia 100F",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 富士"
+        },
+        {
+          "id": "ektachromee100",
+          "label": "Ektachrome E100",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            1
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 柯达"
+        },
+        {
+          "id": "kodachrome25",
+          "label": "Kodachrome 25",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 柯达"
+        },
+        {
+          "id": "kodachrome64",
+          "label": "Kodachrome 64",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 柯达"
+        },
+        {
+          "id": "kodachrome200",
+          "label": "Kodachrome 200",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 柯达"
+        },
+        {
+          "id": "agfachrome50",
+          "label": "Agfachrome RSX II 50",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 爱克发"
+        },
+        {
+          "id": "agfachrome100",
+          "label": "Agfachrome RSX II 100",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 爱克发"
+        },
+        {
+          "id": "agfachrome200",
+          "label": "Agfachrome RSX II 200",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [
+            -1,
+            1,
+            2
+          ],
+          "dir": true,
+          "projected": false,
+          "reflection": false,
+          "group": "反转片 · 爱克发"
+        },
+        {
+          "id": "lomochromemetropolis",
+          "label": "LomoChrome Metropolis",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "色彩实验"
+        },
+        {
+          "id": "lomochromepurple",
+          "label": "LomoChrome Purple",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "色彩实验"
+        },
+        {
+          "id": "lomochrometurquoise",
+          "label": "LomoChrome Turquoise",
+          "native": 2,
+          "positive": false,
+          "monochrome": false,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "色彩实验"
+        },
+        {
+          "id": "acros100",
+          "label": "Acros 100 II",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            -1,
+            1
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "trix400",
+          "label": "Tri-X 400",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            2,
+            3
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "tmax100",
+          "label": "T-MAX 100",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "doublex5222",
+          "label": "Double-X 5222",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            -2,
+            -1,
+            2,
+            3
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "hp5plus400",
+          "label": "HP5 Plus 400",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "fp4plus125",
+          "label": "FP4 Plus 125",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            -1.3333,
+            0.6667
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "delta3200",
+          "label": "Delta 3200",
+          "native": 2,
+          "positive": false,
+          "monochrome": true,
+          "pushes": [
+            -2,
+            1,
+            2
+          ],
+          "dir": false,
+          "projected": false,
+          "reflection": false,
+          "group": "黑白胶片"
+        },
+        {
+          "id": "instaxmini",
+          "label": "拍立得",
+          "native": 2,
+          "positive": true,
+          "monochrome": false,
+          "pushes": [],
+          "dir": false,
+          "projected": false,
+          "reflection": true,
+          "group": "拍立得"
+        }
+      ]
+    },
+    "arri_logc3": {
+      "name": "ARRI ALEXA LogC3",
+      "looks": [
+        {
+          "id": "standard",
+          "label": "标准",
+          "group": "标准"
+        },
+        {
+          "id": "3110",
+          "label": "3110 电影 A",
+          "group": "负片"
+        },
+        {
+          "id": "1110",
+          "label": "1110 黑白",
+          "group": "黑白"
+        },
+        {
+          "id": "1111",
+          "label": "1111 黑白",
+          "group": "黑白"
+        },
+        {
+          "id": "1120",
+          "label": "1120 黑白·夜空",
+          "group": "黑白"
+        },
+        {
+          "id": "2110",
+          "label": "2110 商业",
+          "group": "标准"
+        },
+        {
+          "id": "2111",
+          "label": "2111 商业",
+          "group": "标准"
+        },
+        {
+          "id": "2120",
+          "label": "2120 时尚",
+          "group": "标准"
+        },
+        {
+          "id": "2121",
+          "label": "2121 时尚",
+          "group": "标准"
+        },
+        {
+          "id": "2130",
+          "label": "2130 美妆",
+          "group": "标准"
+        },
+        {
+          "id": "2131",
+          "label": "2131 美妆",
+          "group": "标准"
+        },
+        {
+          "id": "3111",
+          "label": "3111 电影 B",
+          "group": "负片"
+        },
+        {
+          "id": "3112",
+          "label": "3112 电影 C",
+          "group": "负片"
+        },
+        {
+          "id": "3113",
+          "label": "3113 电影 D",
+          "group": "负片"
+        },
+        {
+          "id": "3114",
+          "label": "3114 电影 E",
+          "group": "负片"
+        },
+        {
+          "id": "3150",
+          "label": "3150 漂白旁路",
+          "group": "负片"
+        },
+        {
+          "id": "3151",
+          "label": "3151 漂白旁路",
+          "group": "负片"
+        },
+        {
+          "id": "3210",
+          "label": "3210 复古",
+          "group": "负片"
+        },
+        {
+          "id": "3211",
+          "label": "3211 复古",
+          "group": "负片"
+        },
+        {
+          "id": "3220",
+          "label": "3220 模拟胶片",
+          "group": "负片"
+        },
+        {
+          "id": "3221",
+          "label": "3221 模拟胶片",
+          "group": "负片"
+        },
+        {
+          "id": "3230",
+          "label": "3230 怀旧",
+          "group": "负片"
+        },
+        {
+          "id": "3231",
+          "label": "3231 怀旧",
+          "group": "负片"
+        },
+        {
+          "id": "3240",
+          "label": "3240 褪色",
+          "group": "负片"
+        },
+        {
+          "id": "3241",
+          "label": "3241 褪色",
+          "group": "负片"
+        },
+        {
+          "id": "3250",
+          "label": "3250 交叉冲印",
+          "group": "负片"
+        },
+        {
+          "id": "3410",
+          "label": "3410 橙青电影",
+          "group": "负片"
+        },
+        {
+          "id": "3411",
+          "label": "3411 橙青电影",
+          "group": "负片"
+        },
+        {
+          "id": "3420",
+          "label": "3420 橙青视频",
+          "group": "负片"
+        },
+        {
+          "id": "4110",
+          "label": "4110 色调·沙漠",
+          "group": "特殊"
+        },
+        {
+          "id": "4120",
+          "label": "4120 色调·深褐",
+          "group": "特殊"
+        },
+        {
+          "id": "4130",
+          "label": "4130 色调·橙",
+          "group": "特殊"
+        },
+        {
+          "id": "4131",
+          "label": "4131 色调·橙",
+          "group": "特殊"
+        },
+        {
+          "id": "4140",
+          "label": "4140 色调·大地",
+          "group": "特殊"
+        },
+        {
+          "id": "4150",
+          "label": "4150 色调·纯白",
+          "group": "特殊"
+        },
+        {
+          "id": "4160",
+          "label": "4160 色调·蓝绿",
+          "group": "特殊"
+        },
+        {
+          "id": "4170",
+          "label": "4170 色调·蓝天",
+          "group": "特殊"
+        },
+        {
+          "id": "4180",
+          "label": "4180 色调·海洋",
+          "group": "特殊"
+        },
+        {
+          "id": "4190",
+          "label": "4190 色调·水青",
+          "group": "特殊"
+        },
+        {
+          "id": "4210",
+          "label": "4210 色调·翠绿",
+          "group": "特殊"
+        },
+        {
+          "id": "4220",
+          "label": "4220 色调·品红",
+          "group": "特殊"
+        },
+        {
+          "id": "4230",
+          "label": "4230 色调·黄",
+          "group": "特殊"
+        },
+        {
+          "id": "4240",
+          "label": "4240 色调·火焰",
+          "group": "特殊"
+        },
+        {
+          "id": "5110",
+          "label": "5110 自然",
+          "group": "正片"
+        },
+        {
+          "id": "5111",
+          "label": "5111 自然",
+          "group": "正片"
+        },
+        {
+          "id": "5120",
+          "label": "5120 都市",
+          "group": "正片"
+        },
+        {
+          "id": "5121",
+          "label": "5121 都市",
+          "group": "正片"
+        },
+        {
+          "id": "5122",
+          "label": "5122 都市",
+          "group": "正片"
+        },
+        {
+          "id": "5130",
+          "label": "5130 郊野",
+          "group": "正片"
+        },
+        {
+          "id": "5131",
+          "label": "5131 郊野",
+          "group": "正片"
+        },
+        {
+          "id": "5210",
+          "label": "5210 明快",
+          "group": "正片"
+        },
+        {
+          "id": "5220",
+          "label": "5220 低饱和",
+          "group": "正片"
+        },
+        {
+          "id": "5230",
+          "label": "5230 高饱和",
+          "group": "正片"
+        },
+        {
+          "id": "6110",
+          "label": "6110 暖调",
+          "group": "特殊"
+        },
+        {
+          "id": "6111",
+          "label": "6111 暖调",
+          "group": "特殊"
+        },
+        {
+          "id": "6112",
+          "label": "6112 暖调",
+          "group": "特殊"
+        },
+        {
+          "id": "6120",
+          "label": "6120 冷调",
+          "group": "特殊"
+        },
+        {
+          "id": "6121",
+          "label": "6121 冷调",
+          "group": "特殊"
+        },
+        {
+          "id": "6210",
+          "label": "6210 春日",
+          "group": "特殊"
+        },
+        {
+          "id": "6220",
+          "label": "6220 夏日",
+          "group": "特殊"
+        },
+        {
+          "id": "6230",
+          "label": "6230 秋日",
+          "group": "特殊"
+        },
+        {
+          "id": "6240",
+          "label": "6240 冬日",
+          "group": "特殊"
+        },
+        {
+          "id": "6310",
+          "label": "6310 淡彩",
+          "group": "特殊"
+        },
+        {
+          "id": "6311",
+          "label": "6311 淡彩",
+          "group": "特殊"
+        },
+        {
+          "id": "6410",
+          "label": "6410 日落",
+          "group": "特殊"
+        },
+        {
+          "id": "6420",
+          "label": "6420 清晨",
+          "group": "特殊"
+        },
+        {
+          "id": "6610",
+          "label": "6610 沙漠",
+          "group": "特殊"
+        },
+        {
+          "id": "6620",
+          "label": "6620 雪景",
+          "group": "特殊"
+        },
+        {
+          "id": "7110",
+          "label": "7110 低对比",
+          "group": "特殊"
+        },
+        {
+          "id": "7111",
+          "label": "7111 低对比",
+          "group": "特殊"
+        },
+        {
+          "id": "7120",
+          "label": "7120 高对比",
+          "group": "特殊"
+        },
+        {
+          "id": "7121",
+          "label": "7121 高对比",
+          "group": "特殊"
+        },
+        {
+          "id": "7130",
+          "label": "7130 高影调",
+          "group": "特殊"
+        },
+        {
+          "id": "7131",
+          "label": "7131 高影调",
+          "group": "特殊"
+        },
+        {
+          "id": "7140",
+          "label": "7140 低影调",
+          "group": "特殊"
+        },
+        {
+          "id": "8120",
+          "label": "8120 20 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8130",
+          "label": "8130 30 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8140",
+          "label": "8140 40 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8150",
+          "label": "8150 50 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8160",
+          "label": "8160 60 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8170",
+          "label": "8170 70 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8180",
+          "label": "8180 80 年代",
+          "group": "负片"
+        },
+        {
+          "id": "8190",
+          "label": "8190 90 年代",
+          "group": "负片"
+        },
+        {
+          "id": "9110",
+          "label": "9110 梦境",
+          "group": "特殊"
+        },
+        {
+          "id": "9111",
+          "label": "9111 梦境",
+          "group": "特殊"
+        },
+        {
+          "id": "9120",
+          "label": "9120 回忆",
+          "group": "特殊"
+        },
+        {
+          "id": "9210",
+          "label": "9210 夜景模拟",
+          "group": "特殊"
+        },
+        {
+          "id": "9211",
+          "label": "9211 夜景模拟",
+          "group": "特殊"
+        }
+      ]
+    },
+    "leica_llog": {
+      "name": "Leica L-Log",
+      "looks": [
+        {
+          "id": "pure",
+          "label": "PURE",
+          "group": "标准"
+        },
+        {
+          "id": "cine",
+          "label": "CINE",
+          "group": "标准"
+        },
+        {
+          "id": "classic",
+          "label": "CLASSIC",
+          "group": "负片"
+        },
+        {
+          "id": "contemporary",
+          "label": "CONTEMPORARY",
+          "group": "负片"
+        },
+        {
+          "id": "eternal",
+          "label": "ETERNAL",
+          "group": "负片"
+        },
+        {
+          "id": "brass",
+          "label": "BRASS",
+          "group": "负片"
+        },
+        {
+          "id": "teal",
+          "label": "TEAL",
+          "group": "负片"
+        },
+        {
+          "id": "bleach",
+          "label": "BLEACH",
+          "group": "特殊"
+        },
+        {
+          "id": "blue",
+          "label": "BLUE",
+          "group": "特殊"
+        },
+        {
+          "id": "formulaone",
+          "label": "FORMULA ONE",
+          "group": "特殊"
+        },
+        {
+          "id": "stevemccurry",
+          "label": "STEVE MCCURRY",
+          "group": "特殊"
+        },
+        {
+          "id": "gregwilliams",
+          "label": "GREG WILLIAMS",
+          "group": "特殊"
+        },
+        {
+          "id": "chrome",
+          "label": "CHROME",
+          "group": "负片"
+        },
+        {
+          "id": "silver",
+          "label": "SILVER",
+          "group": "黑白"
+        },
+        {
+          "id": "selenium",
+          "label": "SELENIUM",
+          "group": "黑白"
+        },
+        {
+          "id": "sepia",
+          "label": "SEPIA",
+          "group": "黑白"
+        }
+      ]
+    },
+    "oppo_x9u_master": {
+      "name": "OPPO 大师模式",
+      "looks": [
+        {
+          "id": "x9u",
+          "label": "大师 · X9U",
+          "group": "标准"
+        },
+        {
+          "id": "x8u",
+          "label": "大师 · X8U",
+          "group": "负片"
+        },
+        {
+          "id": "x7u",
+          "label": "大师 · X7U",
+          "group": "负片"
+        }
+      ]
+    },
+    "leica_m240p": {
+      "name": "Leica M (Typ 240)",
+      "looks": [
+        {
+          "id": "standard",
+          "label": "标准",
+          "group": "标准"
+        },
+        {
+          "id": "vivid",
+          "label": "鲜艳",
+          "group": "正片"
+        },
+        {
+          "id": "natural",
+          "label": "自然",
+          "group": "标准"
+        }
+      ]
+    },
+    "leica_m10r": {
+      "name": "Leica M10-R",
+      "looks": [
+        {
+          "id": "standard",
+          "label": "标准",
+          "group": "标准"
+        }
+      ]
+    },
+    "leica_m9": {
+      "name": "Leica M9",
+      "looks": [
+        {
+          "id": "standard",
+          "label": "标准",
+          "group": "标准"
+        }
+      ]
+    },
+    "jtl": {
+      "name": "Jiangtherapee-to-Leica",
+      "looks": [
+        {
+          "id": "vivid",
+          "label": "徕卡生动",
+          "group": "JTL 1.3.4"
+        },
+        {
+          "id": "m9",
+          "label": "真 M9",
+          "group": "JTL 1.3.4"
+        },
+        {
+          "id": "m10r",
+          "label": "M10-R",
+          "group": "JTL 1.3.4"
+        }
+      ]
+    }
+  },
+  "filters": {
+    "": "无",
+    "w85b": "85B",
+    "w85": "85",
+    "w85c": "85C",
+    "w80a": "80A",
+    "w80b": "80B",
+    "w80c": "80C",
+    "w80d": "80D",
+    "w81": "81",
+    "w81a": "81A",
+    "w81b": "81B",
+    "w81c": "81C",
+    "w81ef": "81EF",
+    "w82": "82",
+    "w82a": "82A",
+    "w82b": "82B",
+    "w82c": "82C",
+    "w8": "#8 Yellow (K2)",
+    "w12": "#12 Minus Blue",
+    "w15": "#15 Deep Yellow",
+    "w16": "#16 Orange",
+    "w21": "#21 Orange",
+    "w23a": "#23A Light Red",
+    "w25": "#25 Red",
+    "w29": "#29 Deep Red",
+    "w70": "#70 Dark Red",
+    "w11": "#11 Yellow-Green",
+    "w47": "#47 Tricolour Blue",
+    "w47b": "#47B Deep Blue",
+    "w58": "#58 Tricolour Green",
+    "w61": "#61 Deep Green",
+    "w2b": "#2B UV",
+    "w2e": "#2E UV",
+    "nd03": "ND 0.3 (1 stop)",
+    "nd06": "ND 0.6 (2 stops)",
+    "nd09": "ND 0.9 (3 stops)",
+    "nd12": "ND 1.2 (4 stops)",
+    "nd18": "ND 1.8 (6 stops)",
+    "nd30": "ND 3.0 (10 stops)",
+    "didymium": "Didymium Enhancer",
+    "cc05r": "CC05R",
+    "cc10r": "CC10R",
+    "cc20r": "CC20R",
+    "cc30r": "CC30R",
+    "cc40r": "CC40R",
+    "cc50r": "CC50R",
+    "cc05g": "CC05G",
+    "cc10g": "CC10G",
+    "cc20g": "CC20G",
+    "cc30g": "CC30G",
+    "cc40g": "CC40G",
+    "cc50g": "CC50G",
+    "cc05b": "CC05B",
+    "cc10b": "CC10B",
+    "cc20b": "CC20B",
+    "cc30b": "CC30B",
+    "cc40b": "CC40B",
+    "cc50b": "CC50B",
+    "cc05c": "CC05C",
+    "cc10c": "CC10C",
+    "cc20c": "CC20C",
+    "cc30c": "CC30C",
+    "cc40c": "CC40C",
+    "cc50c": "CC50C",
+    "cc05m": "CC05M",
+    "cc10m": "CC10M",
+    "cc20m": "CC20M",
+    "cc30m": "CC30M",
+    "cc40m": "CC40M",
+    "cc50m": "CC50M",
+    "cc05y": "CC05Y",
+    "cc10y": "CC10Y",
+    "cc20y": "CC20Y",
+    "cc30y": "CC30Y",
+    "cc40y": "CC40Y",
+    "cc50y": "CC50Y"
+  },
+  "prints": {
+    "": "自动",
+    "agfa-cp30": "agfa-cp30",
+    "crystal-archive": "crystal-archive",
+    "ektacolor-edge": "ektacolor-edge",
+    "endura-premier": "endura-premier",
+    "eterna-cp": "eterna-cp",
+    "eterna-cp-3521xd": "eterna-cp-3521xd",
+    "exr-5386": "exr-5386",
+    "ilfochrome-clm-1k": "ilfochrome-clm-1k",
+    "ilfochrome-cps-1k": "ilfochrome-cps-1k",
+    "vision-2383": "vision-2383",
+    "vision-2393": "vision-2393"
+  },
+  "cameras": [
+    "oppo_x9_ultrawide.dcp",
+    "oppo_x9u_supertele.dcp",
+    "oppo_x9u_tele.dcp",
+    "oppo_x9u_ultrawide.dcp",
+    "oppo_x9u_wide.dcp",
+    "xiaomi14u_supertele.dcp",
+    "xiaomi14u_tele.dcp",
+    "xiaomi14u_ultrawide.dcp",
+    "xiaomi14u_wide.dcp"
+  ]
+}

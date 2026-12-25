@@ -1,0 +1,31 @@
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+if (Test-Path out) { throw "Move your previous out directory before building to avoid mixing local resources." }
+if (!$env:JAVA_HOME) { throw "Set JAVA_HOME to JDK 21" }
+npm.cmd ci
+if ($LASTEXITCODE) { throw "npm ci failed" }
+npm.cmd run build
+if ($LASTEXITCODE) { throw "Vite build failed" }
+Push-Location native
+try {
+    cargo build --locked --release --target x86_64-pc-windows-msvc
+    if ($LASTEXITCODE) { throw "GPUI build failed" }
+} finally { Pop-Location }
+New-Item -ItemType Directory -Path out -Force | Out-Null
+Copy-Item native/target/x86_64-pc-windows-msvc/release/gallery-ai.exe out/GalleryAI.exe
+Copy-Item README.md,LICENSE,NOTICE.md out/
+Copy-Item licenses out/ -Recurse -Force
+$filmSources = (Get-ChildItem -Path film/src/*.kt).FullName
+kotlinc.bat -jvm-target 21 @filmSources -include-runtime -d film/film.jar
+if ($LASTEXITCODE) { throw "Kotlin compilation failed" }
+New-Item -ItemType Directory -Path out/film -Force | Out-Null
+python raw/build.py win native/target/raw-build
+if ($LASTEXITCODE) { throw "LibRaw compilation failed" }
+Copy-Item native/target/raw-build/win/raw.exe out/film/
+Copy-Item film/film.jar,film/LICENSE,film/GalleryAI-NOTICE,film/NOTICE.md out/film/
+New-Item -ItemType Directory -Path out/film/data -Force | Out-Null
+if (!$env:JAVA_HOME) { throw "Set JAVA_HOME to JDK 21" }
+if (!(Test-Path out/film/runtime)) {
+    & "$env:JAVA_HOME/bin/jlink.exe" --add-modules java.base,java.logging,java.desktop,jdk.unsupported,jdk.charsets --output out/film/runtime
+    if ($LASTEXITCODE) { throw "jlink failed" }
+}

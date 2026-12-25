@@ -1,0 +1,14 @@
+[package]
+name = "gallery-ai"
+version = "0.9.0"
+license = "GPL-3.0-or-later"
+edition = "2024"
+[dependencies]
+gpui = { version = "=0.2.2", default-features = false }
+wry = {version="0.53", default-features=false, features=["protocol"]}
+tiny_http = "0.12"
+tempfile="=3.27.0"
+[profile.dev]
+debug = 0
+incremental = false
+strip = "symbols"

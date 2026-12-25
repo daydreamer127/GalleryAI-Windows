@@ -1,0 +1,35 @@
+{
+  "name": "galleryai-windows",
+  "version": "0.9.0",
+  "description": "GalleryAI Windows Dashboard",
+  "scripts": {
+    "test": "python smoke.py",
+    "build": "vite build",
+    "dev": "vite",
+    "prebuild": "node assets.mjs",
+    "predev": "node assets.mjs"
+  },
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "dependencies": {
+    "@coreui/coreui": "^5.10.0",
+    "@coreui/vue": "^5.11.0",
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "exifr": "^7.1.3",
+    "idb-keyval": "^6.3.0",
+    "libraw-wasm": "^1.6.0",
+    "lucide-vue-next": "^0.468.0",
+    "onnxruntime-web": "^1.22.0",
+    "open-ultrahdr": "^0.2.0",
+    "piexifjs": "^1.0.6",
+    "tesseract.js": "^6.0.1",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.1.2",
+    "esbuild": "0.28.2",
+    "prettier": "^3.10.3",
+    "vite": "^7.3.8"
+  }
+}
