@@ -1,13 +1,23 @@
-# GalleryAI Windows 0.9 显影模块
+# GalleryAI Windows 0.9.0 · 版权、修改与再分发
 
-- 显影器源自 [GalleryAI cc55bc5](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album/tree/cc55bc5)，版权归 GalleryAI contributors 及各上游贡献者。源代码及其修改按 GPL-3.0-or-later 分发，见 LICENSE 和 GalleryAI-NOTICE。完整源码和构建脚本位于本仓库。Android 位图、缓存、资源访问和 RAW 输入改用桌面接口。原生加速不可用的路径采用原版 Kotlin 实现，Leica L-Log 可从本地导入，双 DCP 目标可覆盖。桌面版新增常驻进程、浮点输出、可选保边降噪和原生 P3 输出，独立原生解码器见上层 README。测试使用原版 ARRI 样本。GalleryAI 其余组件见上层 licenses。
-- [GalleryAI 6.0 vc302 官方发布包](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album/releases/tag/6.0.0) 提供 assets/film 和 assets/dcp 的机身数据与校准文件。prepare_assets.py 校验 APK 并仅提取这两个目录。Adobe DCP、厂商 LUT 等第三方资源权利归原权利人所有。使用前须核实权利。源码包不附这些资源。
-- [徕卡 SL3 官方下载](https://leica-camera.com/en-US/photography/cameras/sl/sl3-black/downloads) 提供 Pure、Cine 和 Legacy Classic。prepare_leica.py 下载、校验并调用原版 tools/llog/convert_luts.py 与 tools/arri/convert_luts.py 转换为 32 位浮点格式。其余风格需本地导入。
-- [Jiangtherapee-to-Leica 1.3.4](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/tree/1f1541dd6b8abda0b05c9e96d9f05bc06cb866f7) 由姜尧耕开发。它是用户另行获取的独立程序，仅限非商业使用且要求在同一界面署名并提供仓库链接，详见上游条款。此仓库不分发该程序。
-- Kotlin 标准库许可见 licenses/Kotlin。构建脚本使用本机 JDK 的 jlink 创建运行时，再分发前请检查所用 JDK 的条款。
-- 源码构建见上层 README。需要重新生成前端片种数据时，在 windows 目录执行 python film/catalog.py。进入 film 后执行 python test.py 可测试有资产的引擎。使用 JDK 21、Kotlin 2.2.21，在 film 下执行下列命令可复测原版 ARRI 参考数据。
+本项目是独立的非官方 Windows 移植版。Windows 移植代码与整合后的项目按 **GPL-3.0-or-later** 提供，详见 [LICENSE](LICENSE)。保留原始文件的版权与许可。各独立依赖、数据和工具仍受其自身条款约束。本项目不授予任何厂商品牌或商标权，亦不提供担保。
 
-~~~powershell
-kotlinc -jvm-target 21 -cp film.jar -Xfriend-paths=film.jar tests/ArriEngineTest.kt -d arri-test.jar
-java -cp "film.jar;arri-test.jar" com.galleryai.film.ArriEngineTestKt
-~~~
+## 代码来源
+
+- [GalleryAI](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album/tree/cc55bc589a1fcf591c7a5167d058ede91eeb63c8)，Copyright (c) 2026 GalleryAI contributors。原项目 MIT 部分见 [MIT 全文](licenses/GalleryAI.txt)。移植内容包括 DCP、构图、标签、编辑与胶片显影。上游原始 [NOTICE](film/GalleryAI-NOTICE) 描述的是 Android 项目，其中的资产列表不代表本仓库包含相应资产。
+- [AnyCam](https://github.com/benbaobaoshigemi/AnyCam) 派生算法按 GPL-3.0-or-later 分发。涉及的引擎、校准与工具见上游 NOTICE 第五节和 [显影模块声明](film/NOTICE.md)。请保留源码及修改说明。
+- 2026 年 Windows 版修改包括以 Rust、GPUI、Wry 与 Vue 3 重建桌面外壳和编辑器，替换 Android 图像、文件与缓存接口，引入独立 RAW 适配、JVM 工作进程、WebGL 后处理、浮点成片、保边降噪、TIFF 输出、分屏预览和本地资源检查。
+- [GPUI](licenses/GPUI.txt) 与 [Wry](licenses/Wry.txt) 等依赖声明见 [licenses](licenses/) 和锁文件。交叉构建的 prepare.py 调整 GPUI 调试着色器搜索路径。Windows 本地构建使用已锁定的上游版本。
+- raw/ 中 LibRaw 使用 LGPL 2.1 选项，另含 zlib 与 IJG JPEG 源码。许可见 licenses/LibRaw-copyright.txt、LibRaw-LGPL.txt、zlib.txt 和 IJG.txt。保留重新编译及替换独立解码器的能力，步骤见 README。This software is based in part on the work of the Independent JPEG Group.
+- public/facefinder 源自 [Pico](https://github.com/nenadmarkus/pico/tree/6ed0feb/bench/cascades)，MIT。分类使用 [ONNX Model Zoo MobileNetV2](https://github.com/onnx/models/tree/main/validated/vision/classification/mobilenet) 和 ImageNet 类别名，见 licenses/onnx-models.txt。ICC 文件由 raw/profile.py 使用 LittleCMS 生成。
+
+## 数据与组件
+
+bundled/film 包含 [AnyCam GPL 版本 a2f1ab7](https://github.com/benbaobaoshigemi/AnyCam/tree/a2f1ab7694b52b73743782a55517fb8a6560319f/assets) 的原始文件，按 GPL-3.0-or-later 分发。film/install_profiles.py 原样安装数据。富士和徕卡 M 的校准来自用户选择的目标 DCP。集成便携包另附独立的 Jiangtherapee-to-Leica 1.3.4，条款见 JTL-1.3.4/LICENSE.md。
+
+- [Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发。主分支只提供独立进程调用接口和署名，不含其应用、模型或运行库。上游自有部分适用 PolyForm Noncommercial 1.0.0 及附加署名条件。使用者须另行取得并遵守[上游条款](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/blob/main/LICENSE.md)。本项目的 GPL 不改变这些限制。
+- 不含 Adobe DCP、GalleryAI APK、ARRI 或 Leica 厂商 LUT。目录中的名称用于兼容性识别。请只在授权范围内自行安装和使用数据。自用配置目录不得混入公开包。
+
+## 分发提醒
+
+分发修改版时请标记变更及日期，并保留许可和署名。分发 GPL 程序二进制时请按 GPL 第 6 条提供完整对应源码、构建和安装脚本，同时检查随附运行时、库及模型的独立义务。公开源码版本不附带 Windows 运行时。请勿将含个人配置和可选资源的旧版便携包直接重新发布。

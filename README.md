@@ -14,9 +14,9 @@
 
 ## 可选资源
 
-默认构建自动安装 bundled 下的 GPL 胶片与机身数据。集成便携包同时附带 JTL 1.3.4，解压后直接运行 GalleryAI.exe。富士和徕卡 M 采用中性校准，色彩与带 Adobe 映射的版本有差异。哈苏及 OPPO 需要匹配的目标 DCP，ARRI 与 L-Log 需要自备 LUT。图库、普通编辑、RAW 解码、直方图和 TIFF 导出无需这些资源。显影菜单列出兼容的引擎，展开后会检查本地文件，缺少资源时可以查看相对路径。
+默认构建自动安装 bundled 下的 GPL 胶片与机身数据。集成便携包同时附带 JTL 1.3.4，解压后直接运行 GalleryAI.exe。富士和徕卡 M 必须导入对应机身的目标 DCP，在「相机与降噪」中选择。源 DCP 对应实际拍摄设备。目标配置需提供二维 HueSatMap 和前向矩阵。哈苏及 OPPO 需要匹配的目标 DCP，ARRI 与 L-Log 需要自备 LUT。图库、普通编辑、RAW 解码、直方图和 TIFF 导出无需这些资源。显影菜单列出兼容的引擎，展开后会检查本地文件，缺少资源时可以查看相对路径。
 
-1. 需要显影数据时，请先确认使用权限。将获准使用的数据按上游结构放到程序旁的 `film/data/film/` 和 `film/data/dcp/` 中。已有授权的 GalleryAI 6.0 vc302 APK 可用 `python film/prepare_assets.py 路径.apk` 校验并提取至源码目录下的 film/data。Leica 转换脚本为独立可选工具，见 [显影说明](film/NOTICE.md)。
+1. 需要显影数据时，请先确认使用权限。将获准使用的数据按上游结构放到程序旁的 `film/data/film/` 和 `film/data/dcp/` 中。已有授权的 GalleryAI 6.0 vc302 APK 可用 `python film/prepare_assets.py 路径.apk --camera-only` 在程序目录用 Python 3.11+ 校验并导入 ARRI、哈苏和 OPPO 目标文件至 film/data，保留同名文件，完成后重启应用。Leica 转换脚本为独立可选工具，见 [显影说明](film/NOTICE.md)。
 2. 本地构建完成后，可执行 `Copy-Item film/data/* out/film/data/ -Recurse -Force` 将自有数据复制到自用目录。点击「重新检查」。若已替换缓存中的资源，请重启应用。
 3. 自行编译时 JTL 须从作者处单独获取并遵守非商业条款。将 1.3.4 的 JTL-1.3.4 目录放在 GalleryAI.exe 旁。不要把用户安装的资源或外部程序提交到此仓库。
 

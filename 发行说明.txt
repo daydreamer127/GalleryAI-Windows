@@ -1,5 +1,6 @@
-﻿解压完整目录并运行 GalleryAI.exe。已集成 69 种胶片与机身风格、JTL 1.3.4 和 WebView2 遮挡修复。哈苏及 OPPO 需目标 DCP，ARRI 和 L-Log 需授权 LUT。
-GPL 对应源码 https://github.com/daydreamer127/GalleryAI-Windows/tree/881bf8a470c99f14b26dd4cffaf9238df98c5722
+﻿解压完整目录并运行 GalleryAI.exe。内置 44 种 FotuFilm、JTL 1.3.4 和 WebView2 遮挡修复。20 种富士与 5 种徕卡 M 风格需在「相机与降噪」导入并选择目标 DCP。哈苏和 OPPO 需目标 DCP，ARRI 和 L-Log 需相应 LUT。
+已获授权的 GalleryAI 6.0 vc302 APK 可用 Python 3.11+ 导入 ARRI、哈苏及 OPPO 文件。请在程序目录执行 python film/prepare_assets.py 路径.apk --camera-only 后重启。
+GPL 对应源码 https://github.com/daydreamer127/GalleryAI-Windows/tree/66f496102704ccd42aff0f7bec90539433d46e44
 Required Notice: Copyright (c) 2026 姜尧耕 / Jiangtherapee-to-Leica <https://github.com/y-g-jiang/Jiangtherapee-To-Leica>
 JTL 仅限非商业使用，详见 JTL-1.3.4/LICENSE.md
 JTL 源码 https://github.com/y-g-jiang/Jiangtherapee-To-Leica/tree/1f1541dd6b8abda0b05c9e96d9f05bc06cb866f7

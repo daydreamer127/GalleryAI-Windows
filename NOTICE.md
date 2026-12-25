@@ -13,7 +13,7 @@
 
 ## 数据与组件
 
-bundled/film 包含 [AnyCam GPL 版本 a2f1ab7](https://github.com/benbaobaoshigemi/AnyCam/tree/a2f1ab7694b52b73743782a55517fb8a6560319f/assets) 的原始文件，按 GPL-3.0-or-later 分发。film/install_profiles.py 适配目录与数据格式，给富士和徕卡 M 补充中性色相饱和度映射，并给徕卡 M 使用 D50 sRGB 前向矩阵。集成便携包另附独立的 Jiangtherapee-to-Leica 1.3.4，条款见 JTL-1.3.4/LICENSE.md。
+bundled/film 包含 [AnyCam GPL 版本 a2f1ab7](https://github.com/benbaobaoshigemi/AnyCam/tree/a2f1ab7694b52b73743782a55517fb8a6560319f/assets) 的原始文件，按 GPL-3.0-or-later 分发。film/install_profiles.py 原样安装数据。富士和徕卡 M 的校准来自用户选择的目标 DCP。集成便携包另附独立的 Jiangtherapee-to-Leica 1.3.4，条款见 JTL-1.3.4/LICENSE.md。
 
 - [Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发。主分支只提供独立进程调用接口和署名，不含其应用、模型或运行库。上游自有部分适用 PolyForm Noncommercial 1.0.0 及附加署名条件。使用者须另行取得并遵守[上游条款](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/blob/main/LICENSE.md)。本项目的 GPL 不改变这些限制。
 - 不含 Adobe DCP、GalleryAI APK、ARRI 或 Leica 厂商 LUT。目录中的名称用于兼容性识别。请只在授权范围内自行安装和使用数据。自用配置目录不得混入公开包。
