@@ -277,7 +277,8 @@ impl Render for Gallery {
         let j = e == "jtl";
         let locked = !j
             && (self.source == 0 && self.target == 0
-                || ((e.starts_with("fuji") || e.starts_with("leica_m")) && self.target == 0));
+                || (e.starts_with("fuji") && self.source == 0)
+                || (e.starts_with("leica_m") && self.target == 0));
         let p = self.photos.get(self.index);
         let original = self
             .preview
@@ -324,7 +325,16 @@ impl Render for Gallery {
         if !j {
             right = right
                 .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
-                .child(self.btn(6, format!("目标 DCP · {}", label(self.target)), false, cx))
+                .child(self.btn(
+                    6,
+                    if e.starts_with("fuji") && self.target == 0 {
+                        "目标 · 富士原版内嵌校准".into()
+                    } else {
+                        format!("目标 DCP · {}", label(self.target))
+                    },
+                    false,
+                    cx,
+                ))
                 .child(
                     div()
                         .flex()

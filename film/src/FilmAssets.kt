@@ -73,5 +73,5 @@ object FilmAssets {
     internal fun loadArriDisplay(c:Context)=arriDisplay ?: ArriLut.decode(c.open(ARRI_DISPLAY).use{it.readBytes()}).also{arriDisplay=it}
     internal fun loadArriLook(c:Context,code:String)=ArriLut.decode(c.open("film/arri/look_$code.bin").use{it.readBytes()})
     internal fun loadLLog(c:Context,look:String)=ArriLut.decode(c.open("film/llog/$look.bin").use{it.readBytes()})
-    fun load(c:Context,look:FilmEngines.FilmLook)=X100Look.decode(c.assets.open("film/x100vi_${look.asset}.bin").use{it.readBytes()},"x100vi_${look.asset}", c.targetMapping())
+    fun load(c:Context,look:FilmEngines.FilmLook)=X100Look.decode(c.assets.open("film/x100vi_${look.asset}.bin").use{it.readBytes()},"x100vi_${look.asset}", c.target?.let { c.targetMapping() })
 }

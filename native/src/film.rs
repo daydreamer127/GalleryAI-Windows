@@ -153,7 +153,7 @@ pub fn render(
             return Err("DCP 不可用，请重新导入".into());
         }
     }
-    if src.is_none() && dst.is_none() {
+    if src.is_none() && (dst.is_none() || e.starts_with("fuji")) {
         return Err("请先选择 DCP".into());
     }
     let mut wb = [1f32; 3];
