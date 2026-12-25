@@ -127,6 +127,14 @@ impl Render for Gallery {
     }
 }
 fn main() {
+    // GPUI 0.2.2 uses a topmost DirectComposition target above child HWNDs.
+    // Use its HWND swap chain so WebView2 can occupy the area below the toolbar.
+    // SAFETY: Windows only, before starting the HTTP server or GPUI threads.
+    #[cfg(target_os = "windows")]
+    unsafe {
+        std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
+    }
+
     let error = match Server::http(HOST) {
         Ok(server) => {
             std::thread::spawn(move || serve(server));
