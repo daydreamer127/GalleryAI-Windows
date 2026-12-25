@@ -1,0 +1,27 @@
+name: Package Windows portable ZIPs
+on:
+  push:
+    branches: [release-packaging-090]
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify both Windows packages
+        run: |
+          set -eu
+          curl -fsSL --retry 3 https://codeload.github.com/daydreamer127/GalleryAI-Windows/zip/92a4c29e1859a83ddce395503bc53ea3f87eceb0 -o portable.zip
+          unzip -q portable.zip
+          curl -fsSL --retry 3 https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album/releases/download/6.0.0/GalleryAI-v6.0-vc302.apk -o upstream.apk
+          python3 package.py GalleryAI-Windows-92a4c29e1859a83ddce395503bc53ea3f87eceb0 upstream.apk GalleryAI-Windows-0.9.0-Base-ARRI.zip > Windows-SHA256SUMS.txt
+          python3 package.py GalleryAI-Windows-92a4c29e1859a83ddce395503bc53ea3f87eceb0 upstream.apk GalleryAI-Windows-0.9.0-JTL-ARRI.zip --jtl >> Windows-SHA256SUMS.txt
+          sha256sum -c Windows-SHA256SUMS.txt
+      - name: Publish verified ZIPs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.9.0 GalleryAI-Windows-0.9.0-*.zip Windows-SHA256SUMS.txt
