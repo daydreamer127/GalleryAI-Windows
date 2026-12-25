@@ -4,7 +4,10 @@ mod jtl;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
-    preview: Option<tempfile::NamedTempFile>,
+    preview: Option<std::sync::Arc<RenderImage>>,
+    cache: std::collections::VecDeque<(PathBuf, std::sync::Arc<RenderImage>)>,
+    decoding: bool,
+    requested: Option<PathBuf>,
     photos: Vec<PathBuf>,
     index: usize,
     profiles: Vec<PathBuf>,
@@ -92,6 +95,9 @@ impl Gallery {
         );
         Self {
             preview: None,
+            cache: Default::default(),
+            decoding: false,
+            requested: None,
             photos: vec![],
             index: 0,
             profiles,
@@ -116,20 +122,46 @@ impl Gallery {
             self.photos.len(),
             name(&path)
         );
-        if !film::raw(&path) {
+        self.request(path, cx)
+    }
+    fn request(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.requested = Some(path.clone());
+        self.preview = None;
+        if let Some(i) = self.cache.iter().position(|(p, _)| p == &path) {
+            let pair = self.cache.remove(i).unwrap();
+            self.preview = Some(pair.1.clone());
+            self.cache.push_front(pair);
             return;
         }
-        self.busy = true;
+        if self.decoding {
+            return;
+        }
+        self.decoding = true;
         cx.spawn(async move |this, cx| {
+            let work = path.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { film::preview(&path) })
+                .spawn(async move { film::preview(&work) })
                 .await;
             let _ = this.update(cx, |s, cx| {
-                s.busy = false;
-                match res {
-                    Ok(f) => s.preview = Some(f),
-                    Err(e) => s.msg = e,
+                s.decoding = false;
+                if s.requested.as_ref() != Some(&path) {
+                    if let Some(next) = s.requested.clone() {
+                        s.request(next, cx)
+                    }
+                } else {
+                    match res {
+                        Ok(im) => {
+                            s.preview = Some(im.clone());
+                            s.cache.push_front((path, im));
+                            if s.cache.len() > 3 {
+                                if let Some((_, old)) = s.cache.pop_back() {
+                                    cx.drop_image(old, None)
+                                }
+                            }
+                        }
+                        Err(e) => s.msg = e,
+                    }
                 }
                 cx.notify()
             });
@@ -168,6 +200,9 @@ impl Gallery {
                         s.source = s.profiles.len();
                         s.msg = format!("已读取 {} 份 DCP", s.source)
                     } else {
+                        for (_, im) in s.cache.drain(..) {
+                            cx.drop_image(im, None)
+                        }
                         s.photos = list;
                         s.index = 0;
                         s.result = None;
@@ -220,6 +255,7 @@ impl Gallery {
                 match r {
                     Ok(p) => {
                         s.msg = format!("已保存到原目录 · {}", name(&p));
+                        s.request(p.clone(), cx);
                         s.result = Some(p);
                         s.before = false
                     }
@@ -241,7 +277,7 @@ impl Gallery {
             .bg(rgb(if on { 0xc5f4d8 } else { 0x263139 }))
             .text_color(rgb(if on { 0x103528 } else { 0xe4ebf0 }))
             .hover(|d| d.bg(rgb(0x547769)).text_color(rgb(0xffffff)))
-            .child(label)
+            .child(div().truncate().child(label))
             .on_click(cx.listener(move |s, _, _, cx| {
                 if s.busy {
                     return;
@@ -249,7 +285,17 @@ impl Gallery {
                 match id {
                     0..=2 => s.pick(id, cx),
                     3 => s.export(cx),
-                    4 => s.before = !s.before,
+                    4 => {
+                        s.before = !s.before;
+                        let p = if s.before {
+                            s.photos.get(s.index)
+                        } else {
+                            s.result.as_ref()
+                        };
+                        if let Some(p) = p.cloned() {
+                            s.request(p, cx)
+                        }
+                    }
                     5 => s.source = (s.source + 1) % (s.profiles.len() + 1),
                     6 => s.target = (s.target + 1) % (s.profiles.len() + 1),
                     7 => s.ev = (s.ev - 1).max(-12),
@@ -259,7 +305,11 @@ impl Gallery {
                         s.look = 0
                     }
                     100..=999 => s.look = id - 100,
+                    1_000_000_000 => s.pick(1, cx),
                     1000.. => {
+                        if s.index == id - 1000 && s.preview.is_some() {
+                            return;
+                        }
                         s.index = id - 1000;
                         s.result = None;
                         s.before = false;
@@ -280,39 +330,50 @@ impl Render for Gallery {
                 || (e.starts_with("fuji") && self.source == 0)
                 || (e.starts_with("leica_m") && self.target == 0));
         let p = self.photos.get(self.index);
-        let original = self
-            .preview
-            .as_ref()
-            .map(|f| f.path().to_owned())
-            .or_else(|| p.filter(|p| !film::raw(p)).cloned());
-        let shown = self
-            .result
-            .as_ref()
-            .filter(|_| !self.before)
-            .or(original.as_ref());
-        let mut left = div()
-            .id("files")
-            .w(px(222.))
+        let section = |title: String| {
+            div()
+                .text_xs()
+                .text_color(rgb(0x9db5b4))
+                .px_2()
+                .py_3()
+                .child(title)
+        };
+        let left = div()
+            .flex()
+            .flex_col()
+            .w(px(214.))
             .flex_shrink_0()
-            .overflow_y_scroll()
             .bg(rgb(0x182128))
             .rounded_2xl()
-            .p_2();
-        let start = (self.index / 60) * 60;
-        if start > 0 {
-            left = left.child(self.btn(1000 + start - 1, "上一页".into(), false, cx))
-        }
-        for (i, path) in self.photos.iter().enumerate().skip(start).take(60) {
-            left = left.child(self.btn(1000 + i, name(path), i == self.index, cx))
-        }
-        if start + 60 < self.photos.len() {
-            left = left.child(self.btn(1000 + start + 60, "下一页".into(), false, cx))
-        }
+            .p_2()
+            .child(section(format!("本地图库    /    {}", self.photos.len())))
+            .child(
+                uniform_list(
+                    "photos",
+                    self.photos.len(),
+                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|i| {
+                                div().h(px(42.)).child(s.btn(
+                                    i + 1000,
+                                    name(&s.photos[i]),
+                                    i == s.index,
+                                    cx,
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1()
+                .min_h_0(),
+            );
         let mut right = div()
             .id("controls")
+            .flex()
+            .flex_col()
             .w(px(286.))
             .flex_shrink_0()
-            .overflow_y_scroll()
+            .overflow_hidden()
             .bg(rgb(0x182128))
             .rounded_2xl()
             .p_3();
@@ -345,31 +406,122 @@ impl Render for Gallery {
                         .child(self.btn(8, "+".into(), false, cx)),
                 )
         }
-        right = right.child(div().py_2().child("显影引擎"));
+        right = right.child(section(format!("引擎  /  {}", self.modes[self.engine].1)));
+        let mut engines = div().flex().flex_wrap().gap_1();
         for (i, m) in self.modes.iter().enumerate() {
-            right = right.child(self.btn(i + 10, m.1.clone(), i == self.engine, cx))
+            engines = engines.child(
+                self.btn(
+                    i + 10,
+                    match m.0.as_str() {
+                        "jtl" => "JTL",
+                        "fuji_x100vi" => "X100VI",
+                        "hasselblad_x2d" => "哈苏 X2D",
+                        "fotufilm" => "FotuFilm",
+                        "arri_logc3" => "ARRI",
+                        "leica_llog" => "L-Log",
+                        "oppo_x9u_master" => "OPPO",
+                        "leica_m240p" => "M240",
+                        "leica_m10r" => "M10-R",
+                        "leica_m9" => "M9",
+                        _ => &m.1,
+                    }
+                    .to_string(),
+                    i == self.engine,
+                    cx,
+                ),
+            )
         }
-        right = right.child(div().py_2().child("胶片与风格"));
-        for (i, l) in looks.iter().enumerate() {
-            right = right.child(self.btn(100 + i, l.1.clone(), i == self.look, cx))
-        }
-        let mut center = div()
+        right = right
+            .child(engines)
+            .child(section(format!("胶片与风格    /    {}", looks.len())))
+            .child(
+                uniform_list(
+                    ("looks", self.engine),
+                    looks.len(),
+                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|i| {
+                                div().h(px(42.)).child(s.btn(
+                                    100 + i,
+                                    s.modes[s.engine].2[i].1.clone(),
+                                    i == s.look,
+                                    cx,
+                                ))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .flex_1()
+                .min_h(px(48.)),
+            );
+        let mut stage = div()
             .flex_1()
-            .min_w_0()
-            .h_full()
+            .min_h_0()
             .flex()
             .justify_center()
-            .items_center();
-        if let Some(p) = shown {
-            center = center.child(img(p.clone()).size_full().object_fit(ObjectFit::Contain))
+            .items_center()
+            .bg(rgb(0x0a1014))
+            .rounded_xl()
+            .overflow_hidden();
+        if let Some(im) = &self.preview {
+            stage = stage.child(img(im.clone()).size_full().object_fit(ObjectFit::Contain))
+        } else if p.is_none() {
+            stage = stage.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_4()
+                    .child(div().text_2xl().child("从本地图库开始"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x9db5b4))
+                            .child("选择照片，或一次载入整个文件夹"),
+                    )
+                    .child(self.btn(1_000_000_000, "选择文件夹".into(), true, cx)),
+            )
+        } else if self.decoding {
+            stage = stage.child("正在生成预览…")
         } else {
-            center = center.child("打开本地照片开始显影")
+            stage = stage.child("预览不可用")
         }
+        let center = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(stage)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(rgb(0xb9cccc))
+                    .child(if p.is_some() {
+                        format!("{} / {}", self.index + 1, self.photos.len())
+                    } else {
+                        "".into()
+                    })
+                    .child(looks[self.look].1.clone())
+                    .child(if self.result.is_some() && !self.before {
+                        "成片"
+                    } else {
+                        "原片"
+                    }),
+            );
         let mut bar = div()
             .flex()
             .items_center()
             .gap_2()
-            .child(div().text_xl().mr_4().child("GalleryAI"))
+            .child(
+                div()
+                    .text_xl()
+                    .text_color(rgb(0xb7f1d2))
+                    .mr_4()
+                    .child("GalleryAI"),
+            )
             .child(self.btn(0, "打开照片".into(), false, cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx));
@@ -388,7 +540,10 @@ impl Render for Gallery {
                 ),
             )
         }
-        if locked {
+        bar = bar.child(div().flex_1());
+        if self.busy {
+            bar = bar.child("处理中…")
+        } else if locked {
             bar = bar.child("请选择所需 DCP")
         } else if p.is_some() && !self.busy {
             bar = bar.child(self.btn(3, "显影并保存 TIFF".into(), true, cx))
@@ -413,7 +568,13 @@ impl Render for Gallery {
                     .child(center)
                     .child(right),
             )
-            .child(div().text_sm().child(self.msg.clone()))
+            .child(
+                div()
+                    .truncate()
+                    .text_sm()
+                    .text_color(rgb(0x9db5b4))
+                    .child(self.msg.clone()),
+            )
             .child(
                 div()
                     .id("credit")
@@ -437,6 +598,7 @@ fn main() {
         .detach();
         cx.open_window(
             WindowOptions {
+                window_min_size: Some(size(px(920.), px(640.))),
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
                     size(px(1220.), px(820.)),

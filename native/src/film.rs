@@ -228,8 +228,27 @@ pub fn render(
     im.write_to(&mut out, image::ImageFormat::Tiff)?;
     Ok(out.into_inner())
 }
-pub fn preview(path: &Path) -> Result<tempfile::NamedTempFile, String> {
+pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
     let make = || -> Result<_, Box<dyn std::error::Error>> {
+        if !raw(path) {
+            let mut decoder = image::ImageReader::open(path)?
+                .with_guessed_format()?
+                .into_decoder()?;
+            use image::ImageDecoder;
+            let orientation = decoder.orientation()?;
+            let (w, h) = decoder.dimensions();
+            if w as u64 * h as u64 > 80000000 {
+                return Err("预览超过 8000 万像素".into());
+            }
+            let photo = image::DynamicImage::from_decoder(decoder)?;
+            let mut small = if w.max(h) > 1920 {
+                photo.thumbnail(1920, 1920)
+            } else {
+                photo
+            };
+            small.apply_orientation(orientation);
+            return Ok(small.into_rgba8());
+        }
         let mut cmd = Command::new(
             std::env::current_exe()?
                 .with_file_name("film")
@@ -250,19 +269,27 @@ pub fn preview(path: &Path) -> Result<tempfile::NamedTempFile, String> {
         {
             return Err("RAW 尺寸异常".into());
         }
-        let step = w.max(h).div_ceil(1800);
-        let pic =
-            image::RgbImage::from_fn(w / step.max(1).min(w), h / step.max(1).min(h), |x, y| {
-                let offset = 24 + ((y * step * w + x * step) * 6) as usize;
-                image::Rgb(std::array::from_fn(|i| {
-                    let pos = offset + 2 * i;
-                    let a = u16::from_le_bytes([b[pos], b[pos + 1]]) as f32 / 65535.;
-                    (255. * a.powf(1. / 2.2)) as u8
-                }))
-            });
-        let mut tmp = tempfile::Builder::new().suffix(".jpg").tempfile()?;
-        pic.write_to(&mut tmp, image::ImageFormat::Jpeg)?;
-        Ok(tmp)
+        let long = w.max(h);
+        let dim = |v: u32| (v * long.min(1920) / long).max(1);
+        let (dw, dh) = (dim(w), dim(h));
+        static GAMMA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+        let lut = GAMMA.get_or_init(|| {
+            (0..65536)
+                .map(|i| (255. * (i as f32 / 65535.).powf(1. / 2.2)) as u8)
+                .collect()
+        });
+        Ok(image::RgbaImage::from_fn(dw, dh, |x, y| {
+            let offset = 24 + ((y * h / dh * w + x * w / dw) * 6) as usize;
+            let channel =
+                |i: usize| lut[u16::from_le_bytes([b[offset + i], b[offset + i + 1]]) as usize];
+            image::Rgba([channel(0), channel(2), channel(4), 255])
+        }))
     };
-    make().map_err(|e| e.to_string())
+    let mut rgba = make().map_err(|e| e.to_string())?;
+    for px in rgba.chunks_exact_mut(4) {
+        px.swap(0, 2)
+    }
+    Ok(std::sync::Arc::new(gpui::RenderImage::new([
+        image::Frame::new(rgba),
+    ])))
 }

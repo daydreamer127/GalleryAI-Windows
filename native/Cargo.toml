@@ -1,6 +1,6 @@
 [package]
 name = "gallery-ai"
-version = "0.10.1"
+version = "0.10.2"
 license = "GPL-3.0-or-later"
 edition = "2024"
 [dependencies]
@@ -12,3 +12,6 @@ tempfile="=3.27.0"
 debug = 0
 incremental = false
 strip = "symbols"
+
+[profile.dev.package.gallery-ai]
+opt-level = 2

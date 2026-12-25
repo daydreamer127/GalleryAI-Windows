@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "core-foundation"
-version = "0.10.1"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b55271e5c8c478ad3f38ad24ef34923091e0548492a266d19b3c0b4d82574c63"
 dependencies = [
@@ -1554,7 +1554,7 @@ dependencies = [
 
 [[package]]
 name = "gallery-ai"
-version = "0.10.1"
+version = "0.10.2"
 dependencies = [
  "gpui",
  "image",
