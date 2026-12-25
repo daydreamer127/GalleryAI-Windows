@@ -28,7 +28,7 @@ try:
  assert a!=b and a==job('hasselblad_x2d','standard')[0]
  print('profile isolation OK')
  rows=subprocess.check_output(['java','-jar','film.jar','catalog']).decode().splitlines()
- count=0
+ counts={}
  for line in rows:
   if line.count('\t')!=4:continue
   e,_,s,*_=line.split('\t')
@@ -44,10 +44,14 @@ try:
     assert data!=job(e,s,target=second)[0]
     assert data==job(e,s,target=first)[0]
   else:data,ms=job(e,s)
-  count+=1
+  counts[e]=counts.get(e,0)+1
   print(e,s,ms)
- print(count,'float outputs')
- assert count>=169
+ print(sum(counts.values()),'float outputs')
+ # JTL runs separately. L-Log depends on optional local files.
+ assert counts.pop('leica_llog',0)==sum(Path('data/film/llog/'+line.split('\t')[2]+'.bin').is_file()
+                                         for line in rows if line.startswith('leica_llog\t'))
+ assert counts==dict(arri_logc3=88,fotufilm=44,fuji_x100vi=20,hasselblad_x2d=6,
+                     leica_m10r=1,leica_m240p=3,leica_m9=1,oppo_x9u_master=3),counts
 finally:
  p.stdin.close()
  p.wait(timeout=10)
