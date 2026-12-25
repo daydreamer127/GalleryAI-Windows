@@ -1,3 +1,8 @@
+export function needsDcpImport(engine, profiles) {
+  return engine !== "jtl" &&
+    !Object.values(profiles || {}).some((profile) => profile?.bytes?.byteLength > 0);
+}
+
 // All names are relative to the user's optional film/data directory.
 export function missingAssets(draft, files, imported) {
   if (!files) return [];

@@ -51,15 +51,24 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
     print('LUT',result.size,result.getpixel((10,10)),flush=True)
     assert result.size==(400,400)
     assert all(abs(a-b)<4 for a,b in zip(result.getpixel((10,10)),(235,185,75)))
+    p.click('.film > summary')
+    expect(p.locator('#develop')).to_be_disabled()
+    expect(p.locator('.film')).to_contain_text('未导入时仅可使用 JTL')
+    p.select_option('#film-engine','jtl')
+    if not os.getenv('GALLERY_TEST_HOST'):
+        expect(p.locator('#develop')).to_be_enabled()
+    p.select_option('#film-engine','fotufilm')
+    p.click('.film > summary')
     profiles=list((root.parent/'app/src/main/assets/dcp').glob('*.dcp'))
     if profiles:
         p.set_input_files('#dcp',profiles)
+        expect(p.locator('#develop')).to_be_enabled()
         expect(p.locator('#profiles option')).to_have_count(len(profiles)+1)
         expect(p.locator('.tools')).to_contain_text('Adobe Standard')
         with p.expect_download() as changed:
             p.click('#save')
         assert Image.open(changed.value.path()).getpixel((10,10))!=result.getpixel((10,10))
-    if os.getenv('GALLERY_TEST_HOST'):
+    if profiles and os.getenv('GALLERY_TEST_HOST'):
         p.click('.film > summary')
         p.click('#develop')
         expect(p.get_by_text('关闭显影',exact=True)).to_be_visible(timeout=45000)
@@ -72,6 +81,8 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         for mode in ['hasselblad_x2d','oppo_x9u_master','leica_m9']:
             p.select_option('#film-engine',mode)
             if mode=='leica_m9':
+                p.locator('.film details').first.locator('summary').click()
+                p.select_option('#target-dcp',profiles[0].name)
                 p.locator('.film select').filter(has=p.locator('option[value=range]')).select_option('range')
             p.click('#develop')
             expect(p.locator('#develop')).to_be_enabled(timeout=40000)
@@ -106,11 +117,11 @@ with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         else:
             p.wait_for_selector('canvas',state='attached',timeout=45000)
             if i==0: expect(p.locator('.tools')).to_contain_text('正脸定位')
-            if i==1 and os.getenv('GALLERY_TEST_HOST'):
+            if profiles and i==1 and os.getenv('GALLERY_TEST_HOST'):
                 p.click('.film > summary')
                 p.select_option('#film-engine','fuji_x100vi' if profiles else 'fotufilm')
-                if profiles:p.select_option('#target-dcp',profiles[0].name)
                 p.click('fieldset details summary')
+                p.select_option('#target-dcp',profiles[0].name)
                 p.locator('fieldset details select').first.select_option(value='builtin/xiaomi14u_wide.dcp')
                 p.click('#develop')
                 expect(p.get_by_text('关闭显影',exact=True)).to_be_visible(timeout=45000)

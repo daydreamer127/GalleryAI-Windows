@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { missingAssets } from "./src/resources.js";
+import { missingAssets, needsDcpImport } from "./src/resources.js";
 import { unpackRGB } from "./src/samples.js";
 import { measure } from "./src/inspect.js";
 const read = (name) => readFileSync(name, "utf8");
@@ -10,6 +10,9 @@ const available = process.argv[2]
   : null;
 let count = 0;
 for (const [engine, profile] of Object.entries(catalog.engines)) {
+  for (const profiles of [{}, { bad: {} }, { empty: { bytes: new ArrayBuffer(0) } }])
+    assert.equal(needsDcpImport(engine, profiles), engine !== "jtl", engine);
+  assert.equal(needsDcpImport(engine, { valid: { bytes: new ArrayBuffer(16) } }), false);
   for (const { id: style } of profile.looks) {
     const draft = { engine, style };
     const need = missingAssets(draft, new Set(), []);

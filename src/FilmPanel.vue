@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from "vue";
-import { missingAssets } from "./resources";
+import { missingAssets, needsDcpImport } from "./resources";
 import { importLLog, installedLooks } from "./original";
 const importStatus = ref("");
 const imported = ref([]);
@@ -195,6 +195,7 @@ const options = computed(() => {
 const missing = computed(() =>
   missingAssets(draft.value, files.value, imported.value),
 );
+const locked = computed(() => needsDcpImport(draft.value.engine, props.profiles))
 const needsTarget = computed(() => /^(fuji_x100vi|leica_m)/.test(draft.value.engine))
 const targetMissing = computed(() => needsTarget.value && !props.profiles[draft.value.target]?.bytes)
 const dirty = computed(
@@ -281,7 +282,11 @@ const dirty = computed(
         }}
       </p>
       <p v-if="needsTarget">在「相机与降噪」选择模拟机身对应的目标 DCP。源 DCP 用于校正拍摄相机。</p>
-      <p v-if="targetMissing" role="status">请导入并选择目标机身 DCP。</p>
+      <div v-if="locked" role="status">
+        <p>请先导入至少一个 DCP 文件。未导入时仅可使用 JTL。</p>
+        <button type="button" @click="emit('profile')">导入 DCP</button>
+      </div>
+      <p v-else-if="targetMissing" role="status">请导入并选择目标机身 DCP。</p>
       <div v-if="missing.length" class="missing" role="status">
         <b>缺少可选资源</b>
         <p>
@@ -304,7 +309,7 @@ const dirty = computed(
       <div class="row">
         <button
           class="primary"
-          :disabled="!!missing.length || targetMissing"
+          :disabled="locked || !!missing.length || targetMissing"
           id="develop"
           @click="emit('apply', clone(draft))"
         >
@@ -344,7 +349,7 @@ const dirty = computed(
             </select></label
           >
           <button
-            v-if="raw || /^(hassel|oppo|fuji|leica_m)/.test(draft.engine)"
+            v-if="!locked && (raw || /^(hassel|oppo|fuji|leica_m)/.test(draft.engine))"
             @click="emit('profile')"
           >
             导入 DCP

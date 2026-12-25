@@ -1,3 +1,4 @@
+import { needsDcpImport } from "./resources";
 import { loadLLog, jtlMaster } from "./original";
 import { canvas } from "./media";
 import { unpackRGB } from "./samples";
@@ -81,6 +82,8 @@ export async function develop(
     const frame = await jtlMaster(entry, style);
     return master ? frame : displayFrame(frame);
   }
+  if (needsDcpImport(engine, profiles))
+    throw Error("请先导入至少一个 DCP 文件。未导入时仅可使用 JTL。");
   const library = engine === "leica_llog" ? await loadLLog(style) : null;
   const builtin = source?.startsWith("builtin/") ? source.slice(8) : "";
   function profile(name) {
