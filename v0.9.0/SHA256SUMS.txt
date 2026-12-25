@@ -1,0 +1,2 @@
+f3f7c8d0663f4a9e2a6c90e37e5e298deea262b6c6b2341664565068ac2962de  GalleryAI-Windows-0.9.0-Source.zip
+3bdce130b29a29d58c7bc72a6274567d50a3fc15a20101d5d4186fbaabe77abc  GalleryAI-Windows-0.9.0-x64-Preview.zip
