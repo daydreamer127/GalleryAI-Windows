@@ -34,3 +34,5 @@ __pycache__/
 
 # Public camera profiles contributed with redistribution permission
 !/dcp/**/*.dcp
+
+!/bundled/film/**/*.bin

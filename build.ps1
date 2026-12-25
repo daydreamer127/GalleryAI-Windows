@@ -24,6 +24,8 @@ if ($LASTEXITCODE) { throw "LibRaw compilation failed" }
 Copy-Item native/target/raw-build/win/raw.exe out/film/
 Copy-Item film/film.jar,film/LICENSE,film/GalleryAI-NOTICE,film/NOTICE.md out/film/
 New-Item -ItemType Directory -Path out/film/data -Force | Out-Null
+python film/install_profiles.py out/film/data
+if ($LASTEXITCODE) { throw "Profile installation failed" }
 if (!$env:JAVA_HOME) { throw "Set JAVA_HOME to JDK 21" }
 if (!(Test-Path out/film/runtime)) {
     & "$env:JAVA_HOME/bin/jlink.exe" --add-modules java.base,java.logging,java.desktop,jdk.unsupported,jdk.charsets --output out/film/runtime

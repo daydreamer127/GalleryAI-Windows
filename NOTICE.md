@@ -11,10 +11,12 @@
 - raw/ 中 LibRaw 使用 LGPL 2.1 选项，另含 zlib 与 IJG JPEG 源码。许可见 licenses/LibRaw-copyright.txt、LibRaw-LGPL.txt、zlib.txt 和 IJG.txt。保留重新编译及替换独立解码器的能力，步骤见 README。This software is based in part on the work of the Independent JPEG Group.
 - public/facefinder 源自 [Pico](https://github.com/nenadmarkus/pico/tree/6ed0feb/bench/cascades)，MIT。分类使用 [ONNX Model Zoo MobileNetV2](https://github.com/onnx/models/tree/main/validated/vision/classification/mobilenet) 和 ImageNet 类别名，见 licenses/onnx-models.txt。ICC 文件由 raw/profile.py 使用 LittleCMS 生成。
 
-## 不随开源版发布的内容
+## 数据与组件
 
-- [Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发。仓库只提供独立进程调用接口和署名，不含其应用、模型或运行库。上游自有部分适用 PolyForm Noncommercial 1.0.0 及附加署名条件。使用者须另行取得并遵守[上游条款](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/blob/main/LICENSE.md)。本项目的 GPL 不改变这些限制。
-- 不含 Adobe DCP、GalleryAI APK、机身调校、胶片数据库、ARRI 或 Leica 厂商 LUT。目录中的名称用于兼容性识别。请只在授权范围内自行安装和使用数据。自用配置目录不得混入公开包。
+bundled/film 包含 [AnyCam GPL 版本 a2f1ab7](https://github.com/benbaobaoshigemi/AnyCam/tree/a2f1ab7694b52b73743782a55517fb8a6560319f/assets) 的原始文件，按 GPL-3.0-or-later 分发。film/install_profiles.py 适配目录与数据格式，给富士和徕卡 M 补充中性色相饱和度映射，并给徕卡 M 使用 D50 sRGB 前向矩阵。集成便携包另附独立的 Jiangtherapee-to-Leica 1.3.4，条款见 JTL-1.3.4/LICENSE.md。
+
+- [Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发。主分支只提供独立进程调用接口和署名，不含其应用、模型或运行库。上游自有部分适用 PolyForm Noncommercial 1.0.0 及附加署名条件。使用者须另行取得并遵守[上游条款](https://github.com/y-g-jiang/Jiangtherapee-To-Leica/blob/main/LICENSE.md)。本项目的 GPL 不改变这些限制。
+- 不含 Adobe DCP、GalleryAI APK、ARRI 或 Leica 厂商 LUT。目录中的名称用于兼容性识别。请只在授权范围内自行安装和使用数据。自用配置目录不得混入公开包。
 
 ## 分发提醒
 

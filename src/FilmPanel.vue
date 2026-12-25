@@ -250,7 +250,7 @@ const dirty = computed(
           >Jiangtherapee-to-Leica ↗</a
         >
         <p>
-          姜尧耕 · 1.3.4 · 独立安装 ·
+          姜尧耕 · 1.3.4 · {{ files?.has("jtl") ? "已集成" : "未检测到" }} ·
           仅限非商业使用。官方引擎读取原文件并自动曝光，首次显影会处理整张照片。
         </p>
         <button v-if="value?.engine === 'jtl' && !dirty" @click="emit('tiff')">
@@ -278,6 +278,7 @@ const dirty = computed(
             : "GalleryAI 原版引擎 · 支持高精度输出"
         }}
       </p>
+      <p v-if="draft.engine.startsWith('leica_m') || draft.engine === 'fuji_x100vi'">随包配置使用中性色彩校准，成色与原厂 DCP 有差异。</p>
       <div v-if="missing.length" class="missing" role="status">
         <b>缺少可选资源</b>
         <p>

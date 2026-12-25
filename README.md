@@ -14,11 +14,11 @@
 
 ## 可选资源
 
-默认构建不下载或复制 JTL、DCP、胶片数据和厂商 LUT。图库、普通编辑、RAW 解码、直方图和 TIFF 导出无需这些资源。显影菜单列出兼容的引擎，展开后会检查本地文件，缺少资源时可以查看相对路径。
+默认构建自动安装 bundled 下的 GPL 胶片与机身数据。集成便携包同时附带 JTL 1.3.4，解压后直接运行 GalleryAI.exe。富士和徕卡 M 采用中性校准，色彩与带 Adobe 映射的版本有差异。哈苏及 OPPO 需要匹配的目标 DCP，ARRI 与 L-Log 需要自备 LUT。图库、普通编辑、RAW 解码、直方图和 TIFF 导出无需这些资源。显影菜单列出兼容的引擎，展开后会检查本地文件，缺少资源时可以查看相对路径。
 
 1. 需要显影数据时，请先确认使用权限。将获准使用的数据按上游结构放到程序旁的 `film/data/film/` 和 `film/data/dcp/` 中。已有授权的 GalleryAI 6.0 vc302 APK 可用 `python film/prepare_assets.py 路径.apk` 校验并提取至源码目录下的 film/data。Leica 转换脚本为独立可选工具，见 [显影说明](film/NOTICE.md)。
 2. 本地构建完成后，可执行 `Copy-Item film/data/* out/film/data/ -Recurse -Force` 将自有数据复制到自用目录。点击「重新检查」。若已替换缓存中的资源，请重启应用。
-3. JTL 须从作者处单独获取并遵守非商业条款。将 1.3.4 的 JTL-1.3.4 目录放在 GalleryAI.exe 旁。不要把用户安装的资源或外部程序提交到此仓库。
+3. 自行编译时 JTL 须从作者处单独获取并遵守非商业条款。将 1.3.4 的 JTL-1.3.4 目录放在 GalleryAI.exe 旁。不要把用户安装的资源或外部程序提交到此仓库。
 
 ## 操作
 
@@ -42,7 +42,7 @@
 
 ## Jiangtherapee-to-Leica
 
-[Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发。外部 1.3.4 程序仅限非商业使用，详见 [许可说明](NOTICE.md)。程序在本地以官方命令行参数调用生动、真 M9 或 M10-R，自动曝光并处理全图。上游 1.3.4 没有 JCam 的经典模式。
+[Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发。随集成包提供的 1.3.4 程序仅限非商业使用，详见 [许可说明](NOTICE.md)。程序在本地以官方命令行参数调用生动、真 M9 或 M10-R，自动曝光并处理全图。上游 1.3.4 没有 JCam 的经典模式。
 
 JTL 使用源文件的临时副本和独立的解码流程，不使用 GalleryAI 的 DCP 滑杆。单次输入不超过 550 MB，超时 15 分钟。渲染完成后删除临时目录。普通「导出副本」会应用 GalleryAI 的裁剪与调整。「导出 JTL 全图 TIFF」使用官方引擎生成的 16 位整图，优先复用最近一次结果，保留 JTL 输出，跳过后续裁剪和调整。需要进一步调节 JTL 专属参数时，可运行 JTL-1.3.4 目录下的官方 EXE。
 
