@@ -14,6 +14,8 @@
 
 ## 可选资源
 
+**未导入 DCP 时仅可使用 JTL 显影。** 请在设置或胶片显影面板导入至少一份有效 DCP。内置配置不计入导入数量。删除最后一份后，其他引擎的显影和带显影的导出会再次锁定。普通编辑与导出不受影响。
+
 默认构建自动安装 bundled 下的 GPL 胶片与机身数据。集成便携包同时附带 JTL 1.3.4，解压后直接运行 GalleryAI.exe。富士和徕卡 M 必须导入对应机身的目标 DCP，在「相机与降噪」中选择。源 DCP 对应实际拍摄设备。目标配置需提供二维 HueSatMap 和前向矩阵。哈苏及 OPPO 需要匹配的目标 DCP，ARRI 与 L-Log 需要自备 LUT。图库、普通编辑、RAW 解码、直方图和 TIFF 导出无需这些资源。显影菜单列出兼容的引擎，展开后会检查本地文件，缺少资源时可以查看相对路径。
 
 1. 需要显影数据时，请先确认使用权限。将获准使用的数据按上游结构放到程序旁的 `film/data/film/` 和 `film/data/dcp/` 中。已有授权的 GalleryAI 6.0 vc302 APK 可用 `python film/prepare_assets.py 路径.apk --camera-only` 在程序目录用 Python 3.11+ 校验并导入 ARRI、哈苏和 OPPO 目标文件至 film/data，保留同名文件，完成后重启应用。Leica 转换脚本为独立可选工具，见 [显影说明](film/NOTICE.md)。
