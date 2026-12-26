@@ -13,7 +13,7 @@ fn hide(cmd: &mut Command) {
     #[cfg(not(windows))]
     let _ = cmd;
 }
-fn decoder(req: &mut &[u8], dir: &std::path::Path, mode: &str) -> io::Result<Vec<u8>> {
+pub fn decoder(req: &mut &[u8], dir: &std::path::Path, mode: &str) -> io::Result<Vec<u8>> {
     if !matches!(mode, "sensor" | "camera" | "auto") {
         return Err(io::Error::other("RAW 模式无效"));
     }
@@ -147,15 +147,15 @@ pub fn render(
     settings: &crate::controls::Settings,
     hdr: bool,
     preview: bool,
+    edit: &crate::editor::Edit,
+    wide: bool,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if e == "jtl" {
         let result = crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?;
-        if crop == Default::default() {
+        if preview && crop == Default::default() {
             return Ok(result);
         }
-        return Ok(crate::crop::tiff(
-            crop.apply(image::load_from_memory(&result)?),
-        )?);
+        return crate::editor::tiff(crop.apply(image::load_from_memory(&result)?), wide, false);
     }
     for p in src.iter().chain(dst.iter()) {
         if !crate::profile(p) {
@@ -202,18 +202,22 @@ pub fn render(
     if w as u64 * h as u64 > 80000000 || rgb.len() != w as usize * h as usize * 6 {
         return Err("图像尺寸异常".into());
     }
-    let (w, h, rgb) = if preview && w.max(h) > 1920 {
+    let limit = crate::editor::SIZES[edit.size];
+    let (w, h, rgb) = if preview && w.max(h) > limit {
         // Average the linear sensor samples before running the full film pipeline.
-        let step = w.max(h).div_ceil(1920);
-        let dw = w.div_ceil(step);
-        let dh = h.div_ceil(step);
+        let scaled = |v: u32| ((v as u64 * limit as u64 / w.max(h) as u64) as u32).max(1);
+        let (dw, dh) = (scaled(w), scaled(h));
+        let span = |i: u32, a: u32, b: u32| {
+            let at = |x: u32| (x as u64 * a as u64 / b as u64) as u32;
+            at(i)..at(i + 1)
+        };
         let mut reduced = Vec::with_capacity((dw * dh * 6) as usize);
         for row in 0..dh {
             for col in 0..dw {
                 let mut sum = [0u64; 3];
                 let mut count = 0;
-                for y in row * step..((row + 1) * step).min(h) {
-                    for x in col * step..((col + 1) * step).min(w) {
+                for y in span(row, h, dh) {
+                    for x in span(col, w, dw) {
                         let offset = ((y * w + x) * 6) as usize;
                         for (c, total) in sum.iter_mut().enumerate() {
                             let i = offset + 2 * c;
@@ -236,6 +240,16 @@ pub fn render(
         packet.extend((b.len() as u32).to_be_bytes());
         packet.extend_from_slice(b)
     };
+    let log = if e == "leica_llog" {
+        edit.logs
+            .get(l)
+            .map(|p| crate::editor::library(p))
+            .transpose()?
+    } else {
+        None
+    };
+    let imported = u8::from(log.is_some());
+    let request_p3 = u8::from(wide);
     let options = settings.wire();
     let noise = settings.value("noise");
     let kernel = settings.value("kernel");
@@ -244,7 +258,7 @@ pub fn render(
     let bias = -if raw(p) && src.is_some() { 0. } else { 0.935 };
     field(
         format!(
-            "{e}\n{l}\n{options}\n{w},{h},{},{},{},{bias},1,0,{noise},{kernel},{want_gain},0,1,{edge}",
+            "{e}\n{l}\n{options}\n{w},{h},{},{},{},{bias},1,0,{noise},{kernel},{want_gain},{imported},1,{edge},{request_p3}",
             wb[0], wb[1], wb[2]
         )
         .as_bytes(),
@@ -258,6 +272,9 @@ pub fn render(
         } else {
             field(&[])
         }
+    }
+    if let Some(bytes) = log {
+        field(&bytes)
     }
     packet.extend(rgb);
     let b = run(&mut &packet[..])?;
@@ -296,17 +313,26 @@ pub fn render(
         }
         return Ok(crate::hdr::encode(&base, &map)?);
     }
-    let pix = b
+    if b.len() != n + usize::from(wide) {
+        return Err("显影数据长度异常".into());
+    }
+    let native = wide && b[n] == 1;
+    let pix = b[..n]
         .chunks_exact(4)
         .map(|a| (f32::from_le_bytes(a.try_into().unwrap()).clamp(0., 1.) * 65535.).round() as u16)
         .collect();
     let im = image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_raw(w, h, pix)
         .ok_or("显影数据异常")?;
-    Ok(crate::crop::tiff(
+    crate::editor::tiff(
         crop.apply(image::DynamicImage::ImageRgb16(im)),
-    )?)
+        wide,
+        native,
+    )
 }
 pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
+    preview_at(path, 1920)
+}
+pub fn preview_at(path: &Path, limit: u32) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
     let make = || -> Result<_, Box<dyn std::error::Error>> {
         if !raw(path) {
             let mut decoder = image::ImageReader::open(path)?
@@ -314,16 +340,21 @@ pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String>
                 .into_decoder()?;
             use image::ImageDecoder;
             let orientation = decoder.orientation()?;
+            let p3 = decoder.icc_profile()?.as_deref()
+                == Some(include_bytes!("../../public/p3.icc").as_slice());
             let (w, h) = decoder.dimensions();
             if w as u64 * h as u64 > 80000000 {
                 return Err("预览超过 8000 万像素".into());
             }
             let photo = image::DynamicImage::from_decoder(decoder)?;
-            let mut small = if w.max(h) > 1920 {
-                photo.thumbnail(1920, 1920)
+            let mut small = if w.max(h) > limit {
+                photo.thumbnail(limit, limit)
             } else {
                 photo
             };
+            if p3 {
+                small = crate::crop::to_srgb(small)
+            }
             small.apply_orientation(orientation);
             return Ok(small.into_rgba8());
         }
@@ -348,7 +379,7 @@ pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String>
             return Err("RAW 尺寸异常".into());
         }
         let long = w.max(h);
-        let dim = |v: u32| (v * long.min(1920) / long).max(1);
+        let dim = |v: u32| ((v as u64 * long.min(limit) as u64 / long as u64) as u32).max(1);
         let (dw, dh) = (dim(w), dim(h));
         static GAMMA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let lut = GAMMA.get_or_init(|| {

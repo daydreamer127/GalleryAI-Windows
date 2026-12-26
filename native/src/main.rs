@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 mod catalog;
+mod color;
 mod controls;
 mod crop;
+mod editor;
 mod film;
 mod hdr;
 mod jtl;
@@ -25,6 +27,7 @@ struct Gallery {
     cropping: bool,
     crop: crop::Crop,
     cropped: Option<std::sync::Arc<RenderImage>>,
+    cubes: Vec<PathBuf>,
     profiles: Vec<PathBuf>,
     source: usize,
     target: usize,
@@ -33,6 +36,11 @@ struct Gallery {
     look: usize,
     settings: controls::Settings,
     tuning: bool,
+    edit: editor::Edit,
+    fine: bool,
+    inspect: bool,
+    ordinary: bool,
+    output: bool,
     proof: Option<tempfile::NamedTempFile>,
     histogram: Option<std::sync::Arc<RenderImage>>,
     result: Option<PathBuf>,
@@ -145,6 +153,10 @@ impl Gallery {
             cropping: false,
             crop: Default::default(),
             cropped: None,
+            cubes: favorites_file()
+                .and_then(|p| fs::read(p.with_file_name("cubes.json")).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
             profiles,
             source: 0,
             target: 0,
@@ -153,6 +165,17 @@ impl Gallery {
             look: 0,
             settings: Default::default(),
             tuning: false,
+            edit: editor::Edit {
+                logs: favorites_file()
+                    .and_then(|p| fs::read(p.with_file_name("llog.json")).ok())
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default(),
+                ..Default::default()
+            },
+            fine: false,
+            inspect: false,
+            ordinary: false,
+            output: false,
             proof: None,
             histogram: None,
             result: None,
@@ -284,15 +307,16 @@ impl Gallery {
             return;
         }
         self.decoding = true;
+        let size = self.edit.size;
         cx.spawn(async move |this, cx| {
             let work = path.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { film::preview(&work) })
+                .spawn(async move { film::preview_at(&work, editor::SIZES[size]) })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.decoding = false;
-                if s.requested.as_ref() != Some(&path) {
+                if s.edit.size != size || s.requested.as_ref() != Some(&path) {
                     if let Some(next) = s.requested.clone() {
                         s.request(next, cx)
                     }
@@ -302,7 +326,7 @@ impl Gallery {
                             s.preview = Some(im.clone());
                             s.update_crop(cx);
                             s.cache.push_front((path, im));
-                            if s.cache.len() > 3 {
+                            if s.cache.len() > if size > 1 { 1 } else { 3 } {
                                 if let Some((_, old)) = s.cache.pop_back() {
                                     cx.drop_image(old, None)
                                 }
@@ -316,6 +340,28 @@ impl Gallery {
         })
         .detach()
     }
+    fn store_library(&mut self, logs: bool) {
+        let Some(path) = favorites_file()
+            .map(|p| p.with_file_name(if logs { "llog.json" } else { "cubes.json" }))
+        else {
+            return;
+        };
+        let result = (|| -> std::io::Result<()> {
+            let dir = path.parent().unwrap();
+            fs::create_dir_all(dir)?;
+            let mut f = tempfile::NamedTempFile::new_in(dir)?;
+            if logs {
+                serde_json::to_writer(&mut f, &self.edit.logs)?
+            } else {
+                serde_json::to_writer(&mut f, &self.cubes)?
+            }
+            f.persist(path)?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.msg = format!("调色文件索引保存失败 · {e}")
+        }
+    }
     fn pick(&mut self, kind: usize, cx: &mut Context<Self>) {
         let r = cx.prompt_for_paths(PathPromptOptions {
             files: kind != 1,
@@ -328,7 +374,26 @@ impl Gallery {
             let paths = if let Ok(Ok(Some(p))) = r.await {
                 Some(
                     cx.background_executor()
-                        .spawn(async move { collect(p, kind == 2) })
+                        .spawn(async move {
+                            let count = p.len();
+                            let items = match kind {
+                                3 => p
+                                    .into_iter()
+                                    .filter(|file| {
+                                        film::ext(file) == "cube" && color::Grid::cube(file).is_ok()
+                                    })
+                                    .collect(),
+                                4 => p
+                                    .into_iter()
+                                    .filter(|file| {
+                                        matches!(film::ext(file).as_str(), "cube" | "bin")
+                                            && editor::library(file).is_ok()
+                                    })
+                                    .collect(),
+                                _ => collect(p, kind == 2),
+                            };
+                            (count, items)
+                        })
                         .await,
                 )
             } else {
@@ -336,17 +401,76 @@ impl Gallery {
             };
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
-                if let Some(list) = paths {
+                if let Some((total, list)) = paths {
                     if list.is_empty() {
-                        s.msg = "未找到支持的文件".into()
-                    } else if kind == 2 {
-                        for p in list {
-                            if !s.profiles.contains(&p) {
-                                s.profiles.push(p)
-                            }
+                        s.msg = if kind >= 3 {
+                            "无法读取调色文件，请检查类型、尺寸和数据"
+                        } else {
+                            "未找到支持的文件"
                         }
-                        s.source = s.profiles.len();
-                        s.msg = format!("已读取 {} 份 DCP", s.source)
+                        .into()
+                    } else if kind >= 3 {
+                        let path = list[0].clone();
+                        if kind == 3 {
+                            s.edit.cube = Some(path);
+                            s.msg = format!(
+                                "已读取 {} 个 Cube，跳过 {} 个",
+                                list.len(),
+                                total - list.len()
+                            );
+                            for file in list {
+                                if !s.cubes.contains(&file) {
+                                    s.cubes.push(file)
+                                }
+                            }
+                            s.store_library(false)
+                        } else {
+                            let looks = &s.modes[s.engine].2;
+                            let mut count = 0;
+
+                            for path in list {
+                                let stem = path
+                                    .file_stem()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_lowercase();
+                                let key = stem
+                                    .trim_start_matches("leica_")
+                                    .trim_start_matches("llog_")
+                                    .trim_end_matches('_')
+                                    .trim_end_matches("_65")
+                                    .trim_end_matches("_33")
+                                    .trim_end_matches("_rec2020_llog_to_rec709_gamma24");
+                                let Some(slot) = looks
+                                    .iter()
+                                    .find(|v| v.0 == key)
+                                    .or_else(|| if total == 1 { looks.get(s.look) } else { None })
+                                else {
+                                    continue;
+                                };
+                                s.edit.logs.insert(slot.0.clone(), path);
+                                count += 1;
+                            }
+                            s.msg = format!("L-Log 已关联 {count} 项，跳过 {} 项", total - count);
+                            s.store_library(true)
+                        }
+                    } else if kind == 2 {
+                        let mut selected = 0;
+                        for p in list {
+                            selected = match s.profiles.iter().position(|file| *file == p) {
+                                Some(i) => i + 1,
+                                None => {
+                                    s.profiles.push(p);
+                                    s.profiles.len()
+                                }
+                            };
+                        }
+                        if s.ordinary {
+                            s.edit.profile = selected
+                        } else {
+                            s.source = selected
+                        }
+                        s.msg = format!("已读取 {} 份 DCP", s.profiles.len())
                     } else {
                         for (_, im) in s.cache.drain(..) {
                             cx.drop_image(im, None)
@@ -365,9 +489,21 @@ impl Gallery {
         .detach()
     }
     fn develop(&mut self, hdr: bool, preview: bool, copy_only: bool, cx: &mut Context<Self>) {
+        self.export(hdr, preview, copy_only, 0, cx)
+    }
+    fn export(
+        &mut self,
+        hdr: bool,
+        preview: bool,
+        copy_only: bool,
+        format: usize,
+        cx: &mut Context<Self>,
+    ) {
         let Some(p) = self.photos.get(self.index).cloned() else {
             return;
         };
+        let edit = self.edit.clone();
+        let ordinary = self.ordinary;
         let (e, _, looks) = &self.modes[self.engine];
         let e = e.clone();
         let l = looks[self.look].0.clone();
@@ -378,7 +514,15 @@ impl Gallery {
         if hdr && !settings.hdr(&e) {
             return;
         }
-        let extension = if hdr { "jpg" } else { "tif" };
+        let profile = get(edit.profile);
+        let extension = if format == 2 {
+            film::ext(&p)
+        } else if hdr || format != 0 {
+            "jpg".into()
+        } else {
+            "tif".into()
+        };
+        let wide = edit.p3 && !preview && !hdr && format == 0;
         self.busy = true;
         self.msg = "正在本地显影…".into();
         cx.spawn(async move |this, cx| {
@@ -386,12 +530,41 @@ impl Gallery {
                 .background_executor()
                 .spawn(async move {
                     (|| -> Result<(PathBuf, Option<tempfile::NamedTempFile>), String> {
-                        let b = if copy_only {
-                            crop::tiff(crop.apply(crop::oriented(&p).map_err(|e| e.to_string())?))
-                                .map_err(|e| e.to_string())?
+                        let b = (|| -> color::Result<Vec<u8>> {
+                            if format == 2 {
+                                return Ok(fs::read(&p)?);
+                            }
+                            if copy_only {
+                                return editor::tiff(crop.apply(crop::oriented(&p)?), wide, false);
+                            }
+                            let im = if ordinary {
+                                edit.photo(&p, profile.as_deref(), crop, preview)?
+                            } else {
+                                let bytes = film::render(
+                                    &p, &e, &l, src, dst, crop, &settings, hdr, preview, &edit,
+                                    wide,
+                                )?;
+                                if format == 0 {
+                                    return Ok(bytes);
+                                }
+                                image::load_from_memory(&bytes)?
+                            };
+                            if format == 0 {
+                                return editor::tiff(im, wide, false);
+                            }
+                            let jpg = editor::jpeg(&im, &p, edit.exif)?;
+                            if format == 3 {
+                                return hdr::rebuild(&p, jpg, crop);
+                            }
+                            Ok(jpg)
+                        })()
+                        .map_err(|err| err.to_string())?;
+                        let (e, l) = if format == 2 {
+                            ("original".into(), "copy".into())
+                        } else if ordinary {
+                            ("edit".into(), editor::LOOKS[edit.look].to_string())
                         } else {
-                            film::render(&p, &e, &l, src, dst, crop, &settings, hdr, preview)
-                                .map_err(|x| x.to_string())?
+                            (e, l)
                         };
                         if preview {
                             let mut file = tempfile::Builder::new()
@@ -430,6 +603,11 @@ impl Gallery {
                 s.busy = false;
                 match r {
                     Ok((p, temp)) => {
+                        if format == 2 {
+                            s.msg = format!("原件副本 · {}", name(&p));
+                            cx.notify();
+                            return;
+                        }
                         s.cropping = false;
                         s.proof = temp;
                         s.msg = if preview {
@@ -469,10 +647,105 @@ impl Gallery {
                 if s.busy {
                     return;
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999) && s.result.is_some() {
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
+                    930_000_000..=930_000_099 => {
+                        let n = id - 930_000_000;
+                        match n {
+                            0 | 40 => {
+                                if s.ordinary!=(n==0){
+ s.result=None;s.proof=None;s.before=true;
+ if let Some(p)=s.photos.get(s.index).cloned(){s.request(p,cx)}
+ }
+ s.ordinary=n==0;
+                                s.output = false;
+                                s.cropping = false;
+                                s.update_crop(cx)
+                            }
+                            1 => {
+                                s.output = !s.output;
+                                s.cropping = false;
+                                s.update_crop(cx)
+                            }
+                            2 => s.edit.auto = !s.edit.auto,
+                            3 => s.edit.auto_wb = !s.edit.auto_wb,
+                            4 => s.edit.look = (s.edit.look + 1) % 6,
+                            5 => s.edit.profile = (s.edit.profile + 1) % (s.profiles.len() + 1),
+                            6 => s.pick(3, cx),
+                            7 => {
+                                if let Some(file) = s.edit.cube.take() {
+                                    s.cubes.retain(|v| *v != file);
+                                    s.store_library(false)
+                                }
+                            }
+                            33 => {
+                                let next = s.edit.cube.as_ref()
+                                    .and_then(|p| s.cubes.iter().position(|v| v == p))
+                                    .map_or(0, |i| i + 1);
+                                s.edit.cube = s.cubes.get(next).cloned()
+                            }
+                            8 => s.edit.skin = !s.edit.skin,
+                            9 => {
+                                s.edit.size = (s.edit.size + 1) % 4;
+                                for (_, im) in s.cache.drain(..) {
+                                    cx.drop_image(im, None)
+                                }
+                                if let Some(p) = s.photos.get(s.index).cloned() {
+                                    s.proof = None;
+                                    s.result = None;
+                                    s.before = true;
+                                    s.request(p, cx)
+                                }
+                            }
+                            10 => s.edit.p3 = !s.edit.p3,
+                            11 => s.edit.exif = !s.edit.exif,
+                            12 => s.export(false, false, false, 1, cx),
+                            13 => s.export(false, false, false, 2, cx),
+                            14 => s.export(false, false, false, 3, cx),
+                            15 => s.pick(4, cx),
+                            16 => {
+                                let (e, _, looks) = &s.modes[s.engine];
+                                let l = &looks[s.look].0;
+                                s.msg =
+                                    editor::check(e, l, s.edit.logs.contains_key(l), s.target > 0)
+                                        .unwrap_or_else(|e| e.to_string());
+                                if e == "leica_llog" {
+                                    if let Some(p) = s.edit.logs.get(l) {
+                                        if let Err(err) = editor::library(p) {
+                                            s.msg = err.to_string()
+                                        }
+                                    }
+                                }
+                            }
+                            17 => {
+                                s.edit.values = editor::Edit::default().values;
+                                s.edit.auto = false;
+                                s.edit.look = 0;
+                                s.edit.cube = None;
+                                s.edit.profile = 0;
+                                s.edit.skin = true;
+                                s.edit.auto_wb = false
+                            }
+                            18 => {
+                                s.edit.logs.remove(&s.modes[s.engine].2[s.look].0);
+                                s.store_library(true);
+                            }
+                            32 => s.fine = !s.fine,
+                            19 => s.inspect = !s.inspect,
+                            20..=31 => {
+                                let i = (n - 20) / 2;
+                                let step = if i != 0 && s.fine { 1 } else { 10 };
+                                let delta = if n % 2 == 0 { -step } else { step };
+                                s.edit.values[i] = (s.edit.values[i] + delta).clamp(
+                                        if i == 0 { -400 } else { 0 },
+                                        [400, 200, 200, 100, 100, 100][i],
+                                    )
+                            }
+                            _ => (),
+                        }
+                    }
                     0..=2 => s.pick(id, cx),
                     3 => s.develop(false, false, false, cx),
                     4 => {
@@ -561,10 +834,11 @@ impl Gallery {
     }
 }
 impl Render for Gallery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (e, _, looks) = &self.modes[self.engine];
         let j = e == "jtl";
-        let locked = !j
+        let locked = !self.ordinary
+            && !j
             && (self.source == 0 && self.target == 0
                 || (e.starts_with("fuji") && self.source == 0)
                 || (e.starts_with("leica_m") && self.target == 0));
@@ -679,6 +953,38 @@ impl Render for Gallery {
                 ),
             );
         }
+        let button = |i: usize, t: String, on: bool, cx: &mut Context<Self>| {
+            self.btn(930_000_000 + i, t, on, cx)
+        };
+        right = right
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button(
+                        0,
+                        if self.ordinary {
+                            "普通编辑 ✓"
+                        } else {
+                            "普通编辑"
+                        }
+                        .into(),
+                        self.ordinary,
+                        cx,
+                    ))
+                    .child(button(40, "胶片显影".into(), !self.ordinary, cx)),
+            )
+            .child(button(
+                1,
+                if self.output {
+                    "返回编辑"
+                } else {
+                    "预览、输出与资源"
+                }
+                .into(),
+                self.output,
+                cx,
+            ));
         if self.cropping {
             let mut ratios = div().flex().flex_wrap().gap_1();
             for (i, (label, _, _)) in crop::RATIOS.iter().enumerate() {
@@ -713,6 +1019,142 @@ impl Render for Gallery {
             if p.is_some_and(|path| !film::raw(path)) {
                 right = right.child(self.btn(920_000_002, "保存裁剪副本".into(), true, cx))
             }
+        } else if self.output || self.ordinary {
+            let a = &self.edit;
+            let mut panel = div()
+                .id("edit-options")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if self.output {
+                panel = panel
+                    .child(section("预览长边 · 点击切换".into()))
+                    .child(button(
+                        9,
+                        ["快速 1024", "精细 2048", "高清 4096", "原尺寸"][a.size].into(),
+                        true,
+                        cx,
+                    ))
+                    .child(button(
+                        10,
+                        format!("TIFF · {} + ICC", if a.p3 { "Display P3" } else { "sRGB" }),
+                        a.p3,
+                        cx,
+                    ))
+                    .child(button(11, "JPEG 继承 EXIF（含 GPS）".into(), a.exif, cx));
+                if p.is_some() {
+                    panel = panel.child(button(13, "保存原件副本".into(), false, cx));
+                    if !locked {
+                        panel = panel.child(button(12, "导出 JPEG · 98".into(), false, cx));
+                        if self.ordinary
+                            && p.is_some_and(|p| matches!(film::ext(p).as_str(), "jpg" | "jpeg"))
+                        {
+                            panel = panel.child(button(14, "重建原图 Ultra HDR".into(), false, cx))
+                        }
+                    }
+                }
+                panel = panel
+                    .child(section(self.modes[self.engine].1.clone()))
+                    .child(button(16, "检查当前风格资源".into(), false, cx));
+                if e == "leica_llog" {
+                    panel = panel.child(button(
+                        15,
+                        format!("{} · 导入 Cube / bin", looks[self.look].1),
+                        false,
+                        cx,
+                    ));
+                    if let Some(path) = a.logs.get(&looks[self.look].0) {
+                        panel = panel.child(button(18, format!("移除 {}", name(path)), true, cx))
+                    }
+                }
+            } else {
+                panel = panel
+                    .child(button(
+                        32,
+                        if self.fine {
+                            "调整步长 · 1%"
+                        } else {
+                            "调整步长 · 10%"
+                        }
+                        .into(),
+                        self.fine,
+                        cx,
+                    ))
+                    .child(button(2, "自动影调".into(), a.auto, cx))
+                    .child(button(
+                        3,
+                        if a.auto_wb {
+                            "RAW · 自动白平衡"
+                        } else {
+                            "RAW · 相机白平衡"
+                        }
+                        .into(),
+                        false,
+                        cx,
+                    ))
+                    .child(button(
+                        4,
+                        format!("影调 · {}", editor::LOOKS[a.look]),
+                        false,
+                        cx,
+                    ));
+                for (i, title) in [
+                    "曝光 EV",
+                    "对比度",
+                    "饱和度",
+                    "日光权重",
+                    "DCP 强度",
+                    "LUT 强度",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if i == 3 {
+                        panel = panel.child(button(
+                            5,
+                            format!("外观 DCP · {}", label(a.profile)),
+                            a.profile > 0,
+                            cx,
+                        ))
+                    }
+                    if i == 5 {
+                        panel = panel.child(button(6, "导入 .cube".into(), false, cx));
+                        if !self.cubes.is_empty() {
+                            panel = panel.child(button(
+                                33,
+                                format!(
+                                    "LUT · {}",
+                                    a.cube.as_ref().map(name).unwrap_or("关闭".into())
+                                ),
+                                a.cube.is_some(),
+                                cx,
+                            ));
+                        }
+                        if a.cube.is_some() {
+                            panel = panel.child(button(7, "从列表移除当前 LUT".into(), false, cx))
+                        }
+                    }
+                    let val = if i == 0 {
+                        format!("{:.1}", a.values[i] as f32 / 100.)
+                    } else {
+                        format!("{}%", a.values[i])
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(20 + i * 2, "−".into(), false, cx))
+                            .child(format!("{title} {val}"))
+                            .child(button(21 + i * 2, "+".into(), false, cx)),
+                    )
+                }
+                panel = panel
+                    .child(button(8, "肤色保护".into(), a.skin, cx))
+                    .child(button(17, "重置普通编辑".into(), false, cx))
+            }
+            right = right.child(panel);
         } else {
             if !j {
                 right = right
@@ -832,7 +1274,24 @@ impl Render for Gallery {
             .rounded_xl()
             .overflow_hidden();
         if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
-            stage = stage.child(img(im.clone()).size_full().object_fit(ObjectFit::Contain))
+            if self.inspect {
+                let size = im.size(0);
+                let scale = window.scale_factor();
+                stage = stage.child(
+                    div()
+                        .id("pixel-inspection")
+                        .size_full()
+                        .overflow_scroll()
+                        .child(
+                            img(im.clone())
+                                .w(px(size.width.0 as f32 / scale))
+                                .h(px(size.height.0 as f32 / scale))
+                                .flex_shrink_0(),
+                        ),
+                )
+            } else {
+                stage = stage.child(img(im.clone()).size_full().object_fit(ObjectFit::Contain))
+            }
         } else if p.is_none() {
             stage = stage.child(
                 div()
@@ -869,9 +1328,35 @@ impl Render for Gallery {
                     .child(img(chart.clone()).w(px(180.)).h(px(64.))),
             )
         }
+        if let Some(im) = &self.preview {
+            let dim = im.size(0);
+            tools = tools.child(self.btn(
+                930_000_019,
+                format!(
+                    "{} × {} · {}",
+                    dim.width.0,
+                    dim.height.0,
+                    if self.inspect { "适应" } else { "1:1" }
+                ),
+                self.inspect,
+                cx,
+            ))
+        }
         if p.is_some() && !locked && !self.busy {
-            tools = tools.child(self.btn(900_000_000, "显影预览".into(), false, cx));
-            if self.settings.hdr(e) {
+            tools = tools.child(
+                self.btn(
+                    900_000_000,
+                    if self.ordinary {
+                        "编辑预览"
+                    } else {
+                        "显影预览"
+                    }
+                    .into(),
+                    false,
+                    cx,
+                ),
+            );
+            if !self.ordinary && self.settings.hdr(e) {
                 tools = tools
                     .child(self.btn(900_000_001, "HDR 预览".into(), false, cx))
                     .child(self.btn(900_000_002, "导出 Ultra HDR".into(), true, cx))
@@ -903,7 +1388,11 @@ impl Render for Gallery {
                     } else {
                         "".into()
                     })
-                    .child(looks[self.look].1.clone())
+                    .child(if self.ordinary {
+                        editor::LOOKS[self.edit.look].to_string()
+                    } else {
+                        looks[self.look].1.clone()
+                    })
                     .child(
                         if self.proof.is_some() && self.result.is_some() && !self.before {
                             "预览"
@@ -964,7 +1453,19 @@ impl Render for Gallery {
         } else if locked {
             bar = bar.child("请选择所需 DCP")
         } else if p.is_some() && !self.busy {
-            bar = bar.child(self.btn(3, "显影并保存 TIFF".into(), true, cx))
+            bar = bar.child(
+                self.btn(
+                    3,
+                    if self.ordinary {
+                        "保存 TIFF"
+                    } else {
+                        "显影并保存 TIFF"
+                    }
+                    .into(),
+                    true,
+                    cx,
+                ),
+            )
         }
         div()
             .size_full()

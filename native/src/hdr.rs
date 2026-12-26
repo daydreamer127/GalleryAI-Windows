@@ -22,10 +22,13 @@ pub fn encode(base: &RgbImage, gain: &RgbImage) -> image::ImageResult<Vec<u8>> {
     );
     second.splice(0..0, [255, 216]);
     second.extend_from_slice(&jpeg(gain)?[2..]);
+    combine(jpeg(base)?, second)
+}
+fn combine(main: Vec<u8>, second: Vec<u8>) -> image::ImageResult<Vec<u8>> {
     let size = second.len() as u32;
     let mut out = vec![255, 216];
     out.extend(xmp(&format!(r#"xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Mime="image/jpeg" Item:Length="{size}"/></rdf:li></rdf:Seq></Container:Directory>"#)));
-    let main = jpeg(base)?;
+
     let first = (out.len() + 90 + main.len() - 2) as u32;
     let offset = first - out.len() as u32 - 8;
     out.extend_from_slice(b"\xff\xe2\x00\x58MPF\0MM\0*\0\0\0\x08\0\x03");
@@ -71,4 +74,73 @@ pub fn proof(base: &mut RgbImage, gain: &RgbImage) {
             p[c] = (encoded * 255.).round() as u8;
         }
     }
+}
+// Preserve per-channel transfer metadata while recropping the source gain JPEG.
+pub fn rebuild(
+    path: &std::path::Path,
+    main: Vec<u8>,
+    crop: crate::crop::Crop,
+) -> crate::color::Result<Vec<u8>> {
+    use image::ImageDecoder;
+    let mut dec = image::ImageReader::open(path)?.into_decoder()?;
+    if dec.orientation()? != image::metadata::Orientation::NoTransforms {
+        return Err("带旋转标记的 HDR 请导出 SDR".into());
+    }
+    let (w, h) = dec.dimensions();
+    let data = std::fs::read(path)?;
+    let mut index = None;
+    for (i, _) in data
+        .windows(2)
+        .enumerate()
+        .filter(|(_, m)| *m == [255, 216])
+    {
+        if i == 0 {
+            continue;
+        }
+        let mut pos = i + 2;
+        let mut metadata = vec![];
+        while let Some([255, marker, a, b]) = data.get(pos..pos + 4) {
+            if !(224..=239).contains(marker) {
+                break;
+            }
+            let n = u16::from_be_bytes([*a, *b]) as usize;
+            if n < 2 {
+                break;
+            }
+            let Some(seg) = data.get(pos..pos + 2 + n) else {
+                break;
+            };
+            if *marker == 225 && seg.windows(6).any(|v| v == b"hdrgm:") {
+                let xml = String::from_utf8_lossy(seg);
+                if xml.contains("BaseRenditionIsHDR=\"True\"") {
+                    return Err("不支持 HDR 基础图".into());
+                }
+                metadata.extend_from_slice(seg)
+            }
+            pos += n + 2
+        }
+        if !metadata.is_empty() {
+            index = Some((i, metadata));
+            break;
+        }
+    }
+    let (i, meta) = index.ok_or("未发现支持的 Adobe XMP 增益图")?;
+    let map = image::load_from_memory(&data[i..])?.into_rgb8();
+    let (x, y, cw, ch) = crop.bounds(w, h);
+    let (mw, mh) = map.dimensions();
+    let scale = |a: u32, b: u32, c: u32| ((a as u64 * b as u64) / c as u64) as u32;
+    let left = scale(x, mw, w);
+    let top = scale(y, mh, h);
+    let part = image::imageops::crop_imm(
+        &map,
+        left,
+        top,
+        (scale(x + cw, mw, w) - left).max(1),
+        (scale(y + ch, mh, h) - top).max(1),
+    )
+    .to_image();
+    let mut second = vec![255, 216];
+    second.extend(meta);
+    second.extend_from_slice(&jpeg(&part)?[2..]);
+    Ok(combine(main, second)?)
 }

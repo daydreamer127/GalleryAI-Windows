@@ -59,12 +59,22 @@ pub fn oriented(path: &std::path::Path) -> image::ImageResult<DynamicImage> {
         .with_guessed_format()?
         .into_decoder()?;
     let orientation = decoder.orientation()?;
+    let p3 =
+        decoder.icc_profile()?.as_deref() == Some(include_bytes!("../../public/p3.icc").as_slice());
     let mut photo = DynamicImage::from_decoder(decoder)?;
     photo.apply_orientation(orientation);
-    Ok(photo)
+    Ok(if p3 { to_srgb(photo) } else { photo })
 }
-pub fn tiff(photo: DynamicImage) -> image::ImageResult<Vec<u8>> {
-    let mut out = std::io::Cursor::new(Vec::new());
-    photo.write_to(&mut out, image::ImageFormat::Tiff)?;
-    Ok(out.into_inner())
+pub fn to_srgb(small: DynamicImage) -> DynamicImage {
+    let mut pixels = small.into_rgb16();
+    for p in pixels.pixels_mut() {
+        let [r, g, b] = p.0.map(|v| crate::color::linear(v as f32 / 65535.));
+        p.0 = [
+            1.22494 * r - 0.22494 * g,
+            -0.04206 * r + 1.04206 * g,
+            -0.01964 * r - 0.07865 * g + 1.09829 * b,
+        ]
+        .map(|v| (crate::color::encode(v) * 65535.).round() as u16)
+    }
+    DynamicImage::ImageRgb16(pixels)
 }
