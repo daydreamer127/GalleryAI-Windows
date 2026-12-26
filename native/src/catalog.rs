@@ -5,15 +5,27 @@ use std::{
     path::PathBuf,
     process::{Command, Stdio},
 };
+// Preserve legacy timestamps for stale-file checks, but refresh tags once for face detection.
+pub const LEGACY: u128 = 1 << 63;
 pub type Index = BTreeMap<PathBuf, (u64, u128, String)>;
 fn location() -> Option<PathBuf> {
-    super::favorites_file().map(|p| p.with_file_name("mobilenet-v2.json"))
+    super::favorites_file().map(|p| p.with_file_name("mobilenet-v2-face.json"))
 }
 pub fn load() -> Index {
-    location()
+    let mut tags: Index = location()
         .and_then(|p| fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if let Some(old) = super::favorites_file()
+        .and_then(|p| fs::read(p.with_file_name("mobilenet-v2.json")).ok())
+        .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
+    {
+        for (path, mut record) in old {
+            record.1 |= LEGACY;
+            tags.entry(path).or_insert(record);
+        }
+    }
+    tags
 }
 fn save(index: &Index) -> io::Result<()> {
     let path = location().ok_or_else(|| io::Error::other("本地数据目录不可用"))?;
@@ -41,7 +53,11 @@ fn label(i: usize, classes: &[&str], zh: &serde_json::Value) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-pub fn classify(paths: Vec<PathBuf>, mut index: Index) -> io::Result<(Index, usize)> {
+pub fn classify(
+    paths: Vec<PathBuf>,
+    mut index: Index,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> io::Result<(Index, usize)> {
     let root = std::env::current_exe()?.with_file_name("film");
     let mut cmd = Command::new(root.join("runtime/bin/java.exe"));
     #[cfg(windows)]
@@ -68,6 +84,12 @@ pub fn classify(paths: Vec<PathBuf>, mut index: Index) -> io::Result<(Index, usi
     let mut failed = 0;
     let result = (|| -> io::Result<()> {
         for p in paths {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            if crate::metadata::video(&p) {
+                continue;
+            }
             let Ok(meta) = p.metadata() else {
                 failed += 1;
                 continue;
@@ -94,9 +116,9 @@ pub fn classify(paths: Vec<PathBuf>, mut index: Index) -> io::Result<(Index, usi
             }
             let image =
                 image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, buf).unwrap();
-            let rgb = image::DynamicImage::ImageRgba8(image)
-                .thumbnail_exact(224, 224)
-                .to_rgb8();
+            let original = image::DynamicImage::ImageRgba8(image);
+            let face = crate::composition::face(&original.thumbnail(400, 400).to_rgb8()).is_some();
+            let rgb = original.thumbnail_exact(224, 224).to_rgb8();
             input.write_all(&rgb)?;
             let mut line = String::new();
             output.read_line(&mut line)?;
@@ -113,7 +135,18 @@ pub fn classify(paths: Vec<PathBuf>, mut index: Index) -> io::Result<(Index, usi
                 .map(|i| label(i, &classes, &zh))
                 .collect::<Vec<_>>()
                 .join(" · ");
-            index.insert(p, (meta.len(), time, text));
+            index.insert(
+                p,
+                (
+                    meta.len(),
+                    time,
+                    if face {
+                        format!("人像 人脸 face · {text}")
+                    } else {
+                        text
+                    },
+                ),
+            );
         }
         save(&index)
     })();

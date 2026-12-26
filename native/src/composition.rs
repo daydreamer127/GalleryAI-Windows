@@ -60,18 +60,24 @@ pub fn face(small: &RgbImage) -> Option<(f32, f32)> {
 pub struct Analysis {
     image: image::GrayImage,
     focus: (f32, f32),
+    pub model_info: String,
+    pub subject: bool,
     pub portrait: bool,
     pub choices: Vec<(Crop, u32)>,
 }
 impl Analysis {
+    #[cfg(test)]
     pub fn new(proxy: RgbImage) -> Self {
+        Self::with_subject(proxy, None, String::new())
+    }
+    pub fn with_subject(proxy: RgbImage, subject: Option<(f32, f32)>, model_info: String) -> Self {
         let face = face(&proxy);
         let (w, h) = proxy.dimensions();
         let image = image::GrayImage::from_fn(w, h, |x, y| {
             let [r, g, b] = proxy.get_pixel(x, y).0.map(f32::from);
             image::Luma([(0.299 * r + 0.587 * g + 0.114 * b) as u8])
         });
-        let focus = face.unwrap_or_else(|| {
+        let focus = face.or(subject).unwrap_or_else(|| {
             let (mut sx, mut sy, mut total) = (0., 0., 0.);
             let g = |x, y| image.get_pixel(x, y)[0] as f32;
             for y in 1..h - 1 {
@@ -94,6 +100,8 @@ impl Analysis {
         let mut analysis = Self {
             image,
             focus,
+            model_info,
+            subject: subject.is_some(),
             portrait: face.is_some(),
             choices: vec![],
         };

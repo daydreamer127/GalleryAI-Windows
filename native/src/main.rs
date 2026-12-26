@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+use gpui::prelude::FluentBuilder;
 mod catalog;
 mod color;
 mod composition;
@@ -8,12 +9,16 @@ mod editor;
 mod film;
 mod hdr;
 mod history;
+mod intelligence;
 mod jtl;
+mod library;
+mod metadata;
 mod search_input;
 mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
+    lib: library::Library,
     preview: Option<std::sync::Arc<RenderImage>>,
     cache: std::collections::VecDeque<(PathBuf, std::sync::Arc<RenderImage>)>,
     decoding: bool,
@@ -91,7 +96,8 @@ fn collect(paths: Vec<PathBuf>, dcps: bool) -> Vec<PathBuf> {
         } else if if dcps {
             profile(&p)
         } else {
-            film::raw(&p)
+            metadata::video(&p)
+                || film::raw(&p)
                 || matches!(
                     film::ext(&p).as_str(),
                     "jpg" | "jpeg" | "png" | "tiff" | "tif" | "webp" | "bmp"
@@ -142,6 +148,7 @@ impl Gallery {
             true,
         );
         Self {
+            lib: library::Library::new(cx),
             preview: None,
             cache: Default::default(),
             decoding: false,
@@ -198,6 +205,7 @@ impl Gallery {
         }
     }
     fn filter(&mut self) {
+        let today = chrono::Local::now().date_naive();
         self.visible = self
             .photos
             .iter()
@@ -210,13 +218,21 @@ impl Gallery {
                     return Some(i);
                 }
                 let tags = self.tags.get(p).map(|v| v.2.as_str()).unwrap_or("");
-                let text = format!("{} {}", name(p), tags).to_lowercase();
+                let ocr = self.lib.ocr.get(p).map(|v| v.2.as_str()).unwrap_or("");
+                let info = self
+                    .lib
+                    .meta
+                    .get(p)
+                    .map(|(d, c)| format!("{} {}", metadata::dates(d.date(), today), c))
+                    .unwrap_or_default();
+                let text = format!("{} {} {} {}", name(p), tags, ocr, info).to_lowercase();
                 self.query
                     .split_whitespace()
                     .all(|word| text.contains(word))
                     .then_some(i)
             })
-            .collect()
+            .collect();
+        self.order()
     }
     fn classify(&mut self, cx: &mut Context<Self>) {
         if self.indexing || self.photos.is_empty() {
@@ -225,10 +241,12 @@ impl Gallery {
         self.indexing = true;
         let paths = self.photos.clone();
         let index = self.tags.clone();
+        self.lib.stop = Default::default();
+        let stop = self.lib.stop.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { catalog::classify(paths, index) })
+                .spawn(async move { catalog::classify(paths, index, stop) })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.indexing = false;
@@ -290,6 +308,8 @@ impl Gallery {
         Ok(())
     }
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.lib.confirm = None;
+        self.lib.review.clear();
         self.generation += 1;
         self.analysis = None;
         self.analyzing = false;
@@ -310,9 +330,16 @@ impl Gallery {
             self.photos.len(),
             name(&path)
         );
+        if metadata::video(&path) {
+            self.requested = None;
+            self.update_crop(cx);
+            return;
+        }
         self.request(path, cx)
     }
     fn request(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.lib.confirm = None;
+        self.lib.review.clear();
         if let Some(old) = self.histogram.take() {
             cx.drop_image(old, None)
         }
@@ -391,7 +418,7 @@ impl Gallery {
         let r = cx.prompt_for_paths(PathPromptOptions {
             files: kind != 1,
             directories: kind == 1,
-            multiple: kind != 1,
+            multiple: kind != 1 && kind < 5,
             prompt: None,
         });
         self.busy = true;
@@ -415,7 +442,20 @@ impl Gallery {
                                             && editor::library(file).is_ok()
                                     })
                                     .collect(),
-                                _ => collect(p, kind == 2),
+                                5 | 6 => p
+                                    .into_iter()
+                                    .filter(|file| {
+                                        film::ext(file) == "onnx"
+                                            && intelligence::model(
+                                                file,
+                                                if kind == 5 { "nima" } else { "subject" },
+                                                &image::RgbImage::new(32, 32),
+                                            )
+                                            .is_ok()
+                                    })
+                                    .collect(),
+                                2 => collect(p, true),
+                                _ => p,
                             };
                             (count, items)
                         })
@@ -428,12 +468,25 @@ impl Gallery {
                 s.busy = false;
                 if let Some((total, list)) = paths {
                     if list.is_empty() {
-                        s.msg = if kind >= 3 {
+                        s.msg = if kind >= 5 {
+                            "ONNX 模型验证失败，请检查模型格式"
+                        } else if kind >= 3 {
                             "无法读取调色文件，请检查类型、尺寸和数据"
                         } else {
                             "未找到支持的文件"
                         }
                         .into()
+                    } else if kind >= 5 {
+                        s.lib.models[kind - 5] = Some(list[0].clone());
+                        s.msg =
+                            match library::store("models.json", &serde_json::json!(s.lib.models)) {
+                                Ok(()) => "模型验证成功，在裁剪面板中使用".into(),
+                                Err(e) => e.to_string(),
+                            };
+                        s.analysis = None;
+                        s.generation += 1;
+                        s.analyzing = false;
+                        s.analyze_crop(cx)
                     } else if kind >= 3 {
                         let path = list[0].clone();
                         if kind == 3 {
@@ -499,15 +552,7 @@ impl Gallery {
                         s.msg = format!("已读取 {} 份 DCP", s.profiles.len());
                         s.remember()
                     } else {
-                        for (_, im) in s.cache.drain(..) {
-                            cx.drop_image(im, None)
-                        }
-                        s.proof = None;
-                        s.photos = list;
-                        s.filter();
-                        s.index = 0;
-                        s.result = None;
-                        s.load(cx)
+                        s.scan(list, kind == 1, cx)
                     }
                 }
                 cx.notify()
@@ -672,6 +717,8 @@ impl Gallery {
             .child(div().truncate().child(label))
             .on_click(cx.listener(move |s, _, window, cx| {
                 window.focus(&s.focus);
+                if id!=950000017{s.lib.confirm=None}
+                if id!=950000009{s.lib.clear=false}
                 if s.busy {
                     return;
                 }
@@ -810,6 +857,7 @@ impl Gallery {
                         s.favorites_only = !s.favorites_only;
                         s.filter()
                     }
+                    950_000_000..=959_999_999=>s.library_action(id-950_000_000,cx),
                     940_000_000=>s.navigate(false,cx),
                     940_000_001=>s.navigate(true,cx),
                     940_000_002=>s.view.grid=!s.view.grid,
@@ -819,6 +867,7 @@ impl Gallery {
                        s.crop=crop;s.view.reset();s.update_crop(cx)
                      }
                     }
+                    920_000_000 if s.indexing=>s.library_action(11,cx),
                     920_000_000 => s.classify(cx),
                     920_000_001 => {
                         s.cropping = !s.cropping;s.view.reset();
@@ -858,6 +907,7 @@ impl Gallery {
                     }
                     1_000_000_000 => s.pick(1, cx),
                     1000.. => {
+                        s.lib.grid=false;
                         if s.index == id - 1000 && s.preview.is_some() {
                             return;
                         }
@@ -883,6 +933,7 @@ impl Render for Gallery {
                 || (e.starts_with("fuji") && self.source == 0)
                 || (e.starts_with("leica_m") && self.target == 0));
         let p = self.photos.get(self.index);
+        let movie = p.is_some_and(|p| metadata::video(p));
         let section = |title: String| {
             div()
                 .text_xs()
@@ -904,9 +955,23 @@ impl Render for Gallery {
             .child(self.search.clone())
             .child(
                 self.btn(
+                    950000000,
+                    if self.lib.grid {
+                        "返回查看"
+                    } else {
+                        "缩略图库"
+                    }
+                    .into(),
+                    self.lib.grid,
+                    cx,
+                ),
+            )
+            .child(self.btn(950000008, "智能索引与评图".into(), self.lib.ai, cx))
+            .child(
+                self.btn(
                     920_000_000,
                     if self.indexing {
-                        "正在识别…"
+                        "识别中 · 点此停止"
                     } else {
                         "AI 分类与索引"
                     }
@@ -1033,10 +1098,15 @@ impl Render for Gallery {
                 .min_h_0()
                 .overflow_y_scroll();
             if let Some(a) = &self.analysis {
+                if !a.model_info.is_empty() {
+                    panel = panel.child(a.model_info.clone())
+                }
                 panel = panel.child(section(format!(
                     "{} · 构图评分 {} / 100",
                     if a.portrait {
                         "人脸定位"
+                    } else if a.subject {
+                        "主体定位"
                     } else {
                         "边缘重心"
                     },
@@ -1346,7 +1416,9 @@ impl Render for Gallery {
             .bg(rgb(0x0a1014))
             .rounded_xl()
             .overflow_hidden();
-        if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
+        if movie {
+            stage = stage.child(self.btn(950000018, "▶ 使用系统播放器播放".into(), true, cx))
+        } else if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
             stage = stage.child(self.surface(im.clone(), cx))
         } else if p.is_none() {
             stage = stage.child(
@@ -1400,7 +1472,7 @@ impl Render for Gallery {
                 cx,
             ))
         }
-        if p.is_some() && !locked && !self.busy {
+        if p.is_some() && !locked && !self.busy && !movie {
             tools = tools.child(
                 self.btn(
                     900_000_000,
@@ -1508,6 +1580,7 @@ impl Render for Gallery {
         bar = bar.child(div().flex_1());
         if self.busy {
             bar = bar.child("处理中…")
+        } else if movie || self.lib.grid {
         } else if locked {
             bar = bar.child("请选择所需 DCP")
         } else if p.is_some() && !self.busy {
@@ -1527,11 +1600,17 @@ impl Render for Gallery {
         }
         div()
             .track_focus(&self.focus)
+            .on_drop(cx.listener(|s, files: &ExternalPaths, window, cx| {
+                window.focus(&s.focus);
+                s.scan(files.paths().to_vec(), false, cx);
+                cx.notify()
+            }))
             .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
                 if !s.focus.is_focused(w) || s.busy {
                     return;
                 }
                 match event.keystroke.key.as_str() {
+                    "escape" if s.lib.grid => s.lib.grid = false,
                     "left" => s.navigate(false, cx),
                     "right" => s.navigate(true, cx),
                     "g" => s.view.grid = !s.view.grid,
@@ -1557,8 +1636,10 @@ impl Render for Gallery {
                     .min_h_0()
                     .flex_1()
                     .child(left)
-                    .child(center)
-                    .child(right),
+                    .when(self.lib.grid, |d| d.child(self.grid_ui(cx)))
+                    .when(!self.lib.grid, |d| d.child(center))
+                    .when(!self.lib.grid && self.lib.ai, |d| d.child(self.ai_ui(cx)))
+                    .when(!self.lib.grid && !self.lib.ai && !movie, |d| d.child(right)),
             )
             .child(
                 div()

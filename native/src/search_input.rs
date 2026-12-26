@@ -613,10 +613,13 @@ pub fn bind(cx: &mut App) {
     ]);
 }
 pub fn create(cx: &mut App) -> Entity<TextInput> {
+    field(cx, "搜索照片、文字、日期或相机")
+}
+pub fn field(cx: &mut App, label: &'static str) -> Entity<TextInput> {
     cx.new(|cx| TextInput {
         focus_handle: cx.focus_handle(),
         content: "".into(),
-        placeholder: "搜索文件名或 AI 标签".into(),
+        placeholder: label.into(),
         selected_range: 0..0,
         selection_reversed: false,
         marked_range: None,

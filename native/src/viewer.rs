@@ -155,10 +155,11 @@ impl Gallery {
         if self.busy {
             return;
         }
-        let next = if forward {
-            self.visible.iter().find(|&&i| i > self.index)
-        } else {
-            self.visible.iter().rev().find(|&&i| i < self.index)
+        let next = match self.visible.iter().position(|i| *i == self.index) {
+            Some(i) if forward => self.visible.get(i + 1),
+            Some(i) => i.checked_sub(1).and_then(|k| self.visible.get(k)),
+            None if forward => self.visible.first(),
+            None => self.visible.last(),
         };
         if let Some(&i) = next {
             self.index = i;
@@ -174,6 +175,7 @@ impl Gallery {
         };
         self.analyzing = true;
         let generation = self.generation;
+        let models = self.lib.models.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
@@ -190,7 +192,40 @@ impl Gallery {
                                 + x as usize * w as usize / sw as usize);
                         image::Rgb([bytes[k + 2], bytes[k + 1], bytes[k]])
                     });
-                    Some(composition::Analysis::new(proxy))
+                    let mut messages = vec![];
+                    let mut subject = None;
+                    for (i, path) in models.iter().enumerate() {
+                        if let Some(path) = path {
+                            match intelligence::model(
+                                path,
+                                if i == 0 { "nima" } else { "subject" },
+                                &proxy,
+                            ) {
+                                Ok(v) if i == 0 => messages.push(format!(
+                                    "NIMA {:.2} / 10",
+                                    v.parse::<f32>().unwrap_or_default()
+                                )),
+                                Ok(v) => {
+                                    let nums = v
+                                        .split_whitespace()
+                                        .filter_map(|x| x.parse::<f32>().ok())
+                                        .collect::<Vec<_>>();
+                                    if nums.len() == 2 {
+                                        subject = Some((nums[0], nums[1]));
+                                        messages.push("U²-Net 主体已定位".into())
+                                    } else {
+                                        messages.push("无明显主体".into())
+                                    }
+                                }
+                                Err(e) => messages.push(e),
+                            }
+                        }
+                    }
+                    Some(composition::Analysis::with_subject(
+                        proxy,
+                        subject,
+                        messages.join(" · "),
+                    ))
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
