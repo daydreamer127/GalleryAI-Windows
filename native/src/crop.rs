@@ -26,10 +26,10 @@ impl Crop {
         } else {
             (w, w * b / a)
         };
-        let width = (cw * 10 / (10 + self.zoom)).max(1);
-        let height = (ch * 10 / (10 + self.zoom)).max(1);
-        let x = (w - width) * (10 + self.x) as u32 / 20;
-        let y = (h - height) * (10 + self.y) as u32 / 20;
+        let width = ((cw as u64 * 100 / (100 + self.zoom as u64)) as u32).max(1);
+        let height = ((ch as u64 * 100 / (100 + self.zoom as u64)) as u32).max(1);
+        let x = ((w - width) as u64 * (100 + self.x) as u64 / 200) as u32;
+        let y = ((h - height) as u64 * (100 + self.y) as u64 / 200) as u32;
         (x, y, width, height)
     }
     pub fn apply(self, photo: DynamicImage) -> DynamicImage {
@@ -43,12 +43,12 @@ impl Crop {
     pub fn edit(&mut self, button: usize) {
         match button {
             0..=7 => self.ratio = button,
-            8 => self.zoom = self.zoom.saturating_sub(1),
-            9 => self.zoom = (self.zoom + 1).min(20),
-            10 => self.x = (self.x - 1).max(-10),
-            11 => self.x = (self.x + 1).min(10),
-            12 => self.y = (self.y - 1).max(-10),
-            13 => self.y = (self.y + 1).min(10),
+            8 => self.zoom = self.zoom.saturating_sub(10),
+            9 => self.zoom = (self.zoom + 10).min(200),
+            10 => self.x = (self.x - 5).max(-100),
+            11 => self.x = (self.x + 5).min(100),
+            12 => self.y = (self.y - 5).max(-100),
+            13 => self.y = (self.y + 5).min(100),
             _ => *self = Self::default(),
         }
     }

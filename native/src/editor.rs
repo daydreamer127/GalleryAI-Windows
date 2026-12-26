@@ -477,59 +477,11 @@ mod tests {
     }
 }
 
-// Upright Pico cascade from src/engine.js. Auto tone only needs a yes/no result.
 fn portrait(im: &DynamicImage) -> bool {
-    const MODEL: &[u8] = include_bytes!("../../public/facefinder");
     let small = if im.width().max(im.height()) > 400 {
         im.thumbnail(400, 400).to_rgb8()
     } else {
         im.to_rgb8()
     };
-    let w = small.width() as i32;
-    let h = small.height() as i32;
-    let gray: Vec<_> = small
-        .pixels()
-        .map(|p| {
-            let [r, g, b] = p.0.map(|v| v as f32);
-            (0.299 * r + 0.587 * g + 0.114 * b) as u8
-        })
-        .collect();
-    let mut hits = vec![];
-    let mut size = 26;
-    while size < w.min(h) {
-        let margin = (size + 1) / 2;
-        let step = ((size as f32 * 0.08).round() as usize).max(2);
-        for y in (margin..h - margin).step_by(step) {
-            'scan: for x in (margin..w - margin).step_by(step) {
-                let mut sum = 0.;
-                let mut threshold = 0.;
-                for tree in MODEL[16..].chunks_exact(512) {
-                    let mut node = 1;
-                    let intensity = |i: usize| {
-                        let offset = |v: u8| (v as i8 as i32 * size) >> 8;
-                        gray[((y + offset(tree[i])) * w + x + offset(tree[i + 1])) as usize]
-                    };
-                    for _ in 0..6 {
-                        let k = 4 * (node - 1);
-                        node = 2 * node + usize::from(intensity(k) <= intensity(k + 2))
-                    }
-                    let f = |k: usize| f32::from_le_bytes(tree[k..k + 4].try_into().unwrap());
-                    sum += f(4 * (node - 1));
-                    threshold = f(508);
-                    if sum <= threshold {
-                        continue 'scan;
-                    }
-                }
-                hits.push((x, y, size, sum - threshold))
-            }
-        }
-        size = (size as f32 * 1.14).ceil() as i32;
-    }
-    hits.iter().take(500).any(|&(x, y, size, _)| {
-        hits.iter()
-            .filter(|&&(i, j, _, _)| ((x - i) as f32).hypot((y - j) as f32) < size as f32 * 0.28)
-            .map(|p| p.3)
-            .sum::<f32>()
-            > 5.
-    })
+    crate::composition::face(&small).is_some()
 }

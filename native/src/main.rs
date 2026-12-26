@@ -1,13 +1,16 @@
 #![windows_subsystem = "windows"]
 mod catalog;
 mod color;
+mod composition;
 mod controls;
 mod crop;
 mod editor;
 mod film;
 mod hdr;
+mod history;
 mod jtl;
 mod search_input;
+mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
@@ -19,6 +22,7 @@ struct Gallery {
     index: usize,
     favorites: std::collections::BTreeSet<PathBuf>,
     favorites_only: bool,
+    listed_scroll: UniformListScrollHandle,
     visible: Vec<usize>,
     search: Entity<search_input::TextInput>,
     query: String,
@@ -38,7 +42,11 @@ struct Gallery {
     tuning: bool,
     edit: editor::Edit,
     fine: bool,
-    inspect: bool,
+    view: viewer::View,
+    focus: FocusHandle,
+    analysis: Option<composition::Analysis>,
+    generation: u64,
+    analyzing: bool,
     ordinary: bool,
     output: bool,
     proof: Option<tempfile::NamedTempFile>,
@@ -145,6 +153,7 @@ impl Gallery {
                 .and_then(|bytes| serde_json::from_slice(&bytes).ok())
                 .unwrap_or_default(),
             favorites_only: false,
+            listed_scroll: UniformListScrollHandle::new(),
             visible: vec![],
             search,
             query: String::new(),
@@ -173,7 +182,11 @@ impl Gallery {
                 ..Default::default()
             },
             fine: false,
-            inspect: false,
+            view: Default::default(),
+            focus: cx.focus_handle(),
+            analysis: None,
+            generation: 0,
+            analyzing: false,
             ordinary: false,
             output: false,
             proof: None,
@@ -277,9 +290,19 @@ impl Gallery {
         Ok(())
     }
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.crop = Default::default();
-        self.update_crop(cx);
+        self.generation += 1;
+        self.analysis = None;
+        self.analyzing = false;
+        self.view.reset();
+        self.result = None;
+        self.proof = None;
+        self.before = false;
         self.preview = None;
+        self.restore();
+        if let Ok(row) = self.visible.binary_search(&self.index) {
+            self.listed_scroll
+                .scroll_to_item(row, ScrollStrategy::Center);
+        }
         let path = self.photos[self.index].clone();
         self.msg = format!(
             "{} / {} · {}",
@@ -301,6 +324,7 @@ impl Gallery {
             self.preview = Some(pair.1.clone());
             self.update_crop(cx);
             self.cache.push_front(pair);
+            self.analyze_crop(cx);
             return;
         }
         if self.decoding {
@@ -324,6 +348,7 @@ impl Gallery {
                     match res {
                         Ok(im) => {
                             s.preview = Some(im.clone());
+                            s.analyze_crop(cx);
                             s.update_crop(cx);
                             s.cache.push_front((path, im));
                             if s.cache.len() > if size > 1 { 1 } else { 3 } {
@@ -423,7 +448,8 @@ impl Gallery {
                                     s.cubes.push(file)
                                 }
                             }
-                            s.store_library(false)
+                            s.store_library(false);
+                            s.remember()
                         } else {
                             let looks = &s.modes[s.engine].2;
                             let mut count = 0;
@@ -470,7 +496,8 @@ impl Gallery {
                         } else {
                             s.source = selected
                         }
-                        s.msg = format!("已读取 {} 份 DCP", s.profiles.len())
+                        s.msg = format!("已读取 {} 份 DCP", s.profiles.len());
+                        s.remember()
                     } else {
                         for (_, im) in s.cache.drain(..) {
                             cx.drop_image(im, None)
@@ -643,7 +670,8 @@ impl Gallery {
             .text_color(rgb(if on { 0x103528 } else { 0xe4ebf0 }))
             .hover(|d| d.bg(rgb(0x547769)).text_color(rgb(0xffffff)))
             .child(div().truncate().child(label))
-            .on_click(cx.listener(move |s, _, _, cx| {
+            .on_click(cx.listener(move |s, _, window, cx| {
+                window.focus(&s.focus);
                 if s.busy {
                     return;
                 }
@@ -655,10 +683,12 @@ impl Gallery {
                         let n = id - 930_000_000;
                         match n {
                             0 | 40 => {
-                                if s.ordinary!=(n==0){
- s.result=None;s.proof=None;s.before=true;
- if let Some(p)=s.photos.get(s.index).cloned(){s.request(p,cx)}
- }
+                                if s.ordinary != (n == 0) {
+                                    s.result = None;
+                                    s.proof = None;
+                                    s.before = true;
+                                    if let Some(p) = s.photos.get(s.index).cloned() {s.request(p,cx)}
+                                }
  s.ordinary=n==0;
                                 s.output = false;
                                 s.cropping = false;
@@ -733,7 +763,7 @@ impl Gallery {
                                 s.store_library(true);
                             }
                             32 => s.fine = !s.fine,
-                            19 => s.inspect = !s.inspect,
+                            19 => s.view.actual(),
                             20..=31 => {
                                 let i = (n - 20) / 2;
                                 let step = if i != 0 && s.fine { 1 } else { 10 };
@@ -780,9 +810,18 @@ impl Gallery {
                         s.favorites_only = !s.favorites_only;
                         s.filter()
                     }
+                    940_000_000=>s.navigate(false,cx),
+                    940_000_001=>s.navigate(true,cx),
+                    940_000_002=>s.view.grid=!s.view.grid,
+                    940_000_003=>s.view.reset(),
+                    940_000_010..=940_000_012=>{
+                     if let Some(&(crop,_))=s.analysis.as_ref().and_then(|a|a.choices.get(id-940_000_010)){
+                       s.crop=crop;s.view.reset();s.update_crop(cx)
+                     }
+                    }
                     920_000_000 => s.classify(cx),
                     920_000_001 => {
-                        s.cropping = !s.cropping;
+                        s.cropping = !s.cropping;s.view.reset();
                         if s.cropping {
                             s.before = true;
                             s.result = None;
@@ -829,12 +868,13 @@ impl Gallery {
                         s.load(cx)
                     }
                 }
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
                 cx.notify()
             }))
     }
 }
 impl Render for Gallery {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (e, _, looks) = &self.modes[self.engine];
         let j = e == "jtl";
         let locked = !self.ordinary
@@ -917,6 +957,7 @@ impl Render for Gallery {
                             .collect::<Vec<_>>()
                     }),
                 )
+                .track_scroll(self.listed_scroll.clone())
                 .flex_1()
                 .min_h_0(),
             );
@@ -986,6 +1027,37 @@ impl Render for Gallery {
                 cx,
             ));
         if self.cropping {
+            let mut panel = div()
+                .id("crop-panel")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if let Some(a) = &self.analysis {
+                panel = panel.child(section(format!(
+                    "{} · 构图评分 {} / 100",
+                    if a.portrait {
+                        "人脸定位"
+                    } else {
+                        "边缘重心"
+                    },
+                    a.score(self.crop)
+                )));
+                for (i, (crop, score)) in a.choices.iter().enumerate() {
+                    panel = panel.child(self.btn(
+                        940_000_010 + i,
+                        format!(
+                            "推荐 {}    {}   ·   {} 分",
+                            i + 1,
+                            crop::RATIOS[crop.ratio].0,
+                            score
+                        ),
+                        *crop == self.crop,
+                        cx,
+                    ))
+                }
+            } else if self.analyzing {
+                panel = panel.child(section("正在分析构图…".into()))
+            }
             let mut ratios = div().flex().flex_wrap().gap_1();
             for (i, (label, _, _)) in crop::RATIOS.iter().enumerate() {
                 ratios = ratios.child(self.btn(
@@ -995,16 +1067,16 @@ impl Render for Gallery {
                     cx,
                 ))
             }
-            right = right.child(section("比例".into())).child(ratios);
+            panel = panel.child(section("比例".into())).child(ratios);
             for (i, title) in [
-                format!("缩放 {:.1}×", 1. + self.crop.zoom as f32 / 10.),
+                format!("缩放 {:.2}×", 1. + self.crop.zoom as f32 / 100.),
                 format!("水平 {}", self.crop.x),
                 format!("垂直 {}", self.crop.y),
             ]
             .into_iter()
             .enumerate()
             {
-                right = right.child(
+                panel = panel.child(
                     div()
                         .flex()
                         .items_center()
@@ -1015,10 +1087,11 @@ impl Render for Gallery {
                         .child(self.btn(920_000_019 + i * 2, "+".into(), false, cx)),
                 )
             }
-            right = right.child(self.btn(920_000_024, "重置裁剪".into(), false, cx));
+            panel = panel.child(self.btn(920_000_024, "重置裁剪".into(), false, cx));
             if p.is_some_and(|path| !film::raw(path)) {
-                right = right.child(self.btn(920_000_002, "保存裁剪副本".into(), true, cx))
+                panel = panel.child(self.btn(920_000_002, "保存裁剪副本".into(), true, cx))
             }
+            right = right.child(panel);
         } else if self.output || self.ordinary {
             let a = &self.edit;
             let mut panel = div()
@@ -1274,24 +1347,7 @@ impl Render for Gallery {
             .rounded_xl()
             .overflow_hidden();
         if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
-            if self.inspect {
-                let size = im.size(0);
-                let scale = window.scale_factor();
-                stage = stage.child(
-                    div()
-                        .id("pixel-inspection")
-                        .size_full()
-                        .overflow_scroll()
-                        .child(
-                            img(im.clone())
-                                .w(px(size.width.0 as f32 / scale))
-                                .h(px(size.height.0 as f32 / scale))
-                                .flex_shrink_0(),
-                        ),
-                )
-            } else {
-                stage = stage.child(img(im.clone()).size_full().object_fit(ObjectFit::Contain))
-            }
+            stage = stage.child(self.surface(im.clone(), cx))
         } else if p.is_none() {
             stage = stage.child(
                 div()
@@ -1319,6 +1375,13 @@ impl Render for Gallery {
             }
         }
         let mut tools = div().flex().flex_wrap().gap_1().items_center();
+        if p.is_some() {
+            tools = tools
+                .child(self.btn(940_000_000, "上一张".into(), false, cx))
+                .child(self.btn(940_000_001, "下一张".into(), false, cx))
+                .child(self.btn(940_000_002, "网格".into(), self.view.grid, cx))
+                .child(self.btn(940_000_003, "适应".into(), false, cx))
+        }
         if let Some(chart) = &self.histogram {
             tools = tools.child(
                 div()
@@ -1329,16 +1392,11 @@ impl Render for Gallery {
             )
         }
         if let Some(im) = &self.preview {
-            let dim = im.size(0);
+            let dim = self.cropped.as_ref().unwrap_or(im).size(0);
             tools = tools.child(self.btn(
                 930_000_019,
-                format!(
-                    "{} × {} · {}",
-                    dim.width.0,
-                    dim.height.0,
-                    if self.inspect { "适应" } else { "1:1" }
-                ),
-                self.inspect,
+                format!("{} × {} · {}", dim.width.0, dim.height.0, "1:1"),
+                self.view.active(),
                 cx,
             ))
         }
@@ -1468,6 +1526,21 @@ impl Render for Gallery {
             )
         }
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
+                if !s.focus.is_focused(w) || s.busy {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "left" => s.navigate(false, cx),
+                    "right" => s.navigate(true, cx),
+                    "g" => s.view.grid = !s.view.grid,
+                    "escape" | "0" => s.view.reset(),
+                    "1" => s.view.actual(),
+                    _ => return,
+                }
+                cx.notify()
+            }))
             .size_full()
             .flex()
             .flex_col()
