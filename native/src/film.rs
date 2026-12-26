@@ -151,7 +151,13 @@ pub fn render(
     wide: bool,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if e == "jtl" {
-        let result = crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?;
+        let result = if matches!(ext(p).as_str(), "avif" | "gif" | "heif" | "heic") {
+            let temp = tempfile::Builder::new().suffix(".png").tempfile()?;
+            crate::crop::oriented(p)?.save(temp.path())?;
+            crate::jtl::render(temp.path(), &format!("{l}/png/tif"))?
+        } else {
+            crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?
+        };
         if preview && crop == Default::default() {
             return Ok(result);
         }
@@ -295,7 +301,7 @@ pub fn render(
         if cw < 2 || ch < 2 {
             return Err("HDR 裁剪尺寸过小".into());
         }
-        let (mut base, map) = if cw == w && ch == h {
+        let (base, map) = if cw == w && ch == h {
             (base, map)
         } else {
             (
@@ -305,12 +311,6 @@ pub fn render(
                 }),
             )
         };
-        if preview {
-            crate::hdr::proof(&mut base, &map);
-            let mut out = io::Cursor::new(Vec::new());
-            base.write_to(&mut out, image::ImageFormat::Png)?;
-            return Ok(out.into_inner());
-        }
         return Ok(crate::hdr::encode(&base, &map)?);
     }
     if b.len() != n + usize::from(wide) {
@@ -333,15 +333,32 @@ pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String>
     preview_at(path, 1920)
 }
 pub fn preview_at(path: &Path, limit: u32) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
-    let make = || -> Result<_, Box<dyn std::error::Error>> {
+    Ok(preview_pair(path, limit, false)?.0)
+}
+type Pic = std::sync::Arc<gpui::RenderImage>;
+pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Option<Pic>), String> {
+    let mut display = None;
+    let mut make = || -> Result<_, Box<dyn std::error::Error>> {
+        if path.to_string_lossy().ends_with(".galleryproof.jpg") {
+            return crate::hdr::preview_proof(path);
+        }
+        if matches!(ext(path).as_str(), "heic" | "heif" | "avif") {
+            let photo = crate::crop::oriented(path)?;
+            return Ok(if photo.width().max(photo.height()) > limit {
+                photo.thumbnail(limit, limit)
+            } else {
+                photo
+            }
+            .into_rgba8());
+        }
         if !raw(path) {
             let mut decoder = image::ImageReader::open(path)?
                 .with_guessed_format()?
                 .into_decoder()?;
             use image::ImageDecoder;
             let orientation = decoder.orientation()?;
-            let p3 = decoder.icc_profile()?.as_deref()
-                == Some(include_bytes!("../../public/p3.icc").as_slice());
+            let profile = decoder.icc_profile()?;
+            let p3 = profile.as_deref() == Some(include_bytes!("../../public/p3.icc").as_slice());
             let (w, h) = decoder.dimensions();
             if w as u64 * h as u64 > 80000000 {
                 return Err("预览超过 8000 万像素".into());
@@ -352,10 +369,13 @@ pub fn preview_at(path: &Path, limit: u32) -> Result<std::sync::Arc<gpui::Render
             } else {
                 photo
             };
+            small.apply_orientation(orientation);
+            if managed && let Some(icc) = profile {
+                display = monitor(&small.to_rgba8(), &icc);
+            }
             if p3 {
                 small = crate::crop::to_srgb(small)
             }
-            small.apply_orientation(orientation);
             return Ok(small.into_rgba8());
         }
         let mut cmd = Command::new(
@@ -395,10 +415,49 @@ pub fn preview_at(path: &Path, limit: u32) -> Result<std::sync::Arc<gpui::Render
         }))
     };
     let mut rgba = make().map_err(|e| e.to_string())?;
+    if managed && display.is_none() {
+        display = monitor(&rgba, include_bytes!("../../public/srgb.icc"))
+    }
     for px in rgba.chunks_exact_mut(4) {
         px.swap(0, 2)
     }
-    Ok(std::sync::Arc::new(gpui::RenderImage::new([
-        image::Frame::new(rgba),
-    ])))
+    Ok((crate::inspect::frame(rgba), display))
+}
+
+fn monitor(rgba: &image::RgbaImage, profile: &[u8]) -> Option<Pic> {
+    #[cfg(windows)]
+    {
+        unsafe extern "C" {
+            fn ga_icc(
+                profile: *const u8,
+                length: u32,
+                src: *mut u8,
+                dst: *mut u8,
+                w: u32,
+                h: u32,
+            ) -> bool;
+        }
+        let mut source = rgba.clone();
+        for p in source.pixels_mut() {
+            p.0.swap(0, 2)
+        }
+        let (w, h) = rgba.dimensions();
+        let mut dst = image::RgbaImage::new(w, h);
+        if unsafe {
+            ga_icc(
+                profile.as_ptr(),
+                profile.len() as u32,
+                source.as_mut_ptr(),
+                dst.as_mut_ptr(),
+                w,
+                h,
+            )
+        } {
+            for (p, a) in dst.pixels_mut().zip(rgba.pixels()) {
+                p[3] = a[3]
+            }
+            return Some(crate::inspect::frame(dst));
+        }
+    }
+    None
 }

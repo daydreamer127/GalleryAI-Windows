@@ -9,6 +9,7 @@ mod editor;
 mod film;
 mod hdr;
 mod history;
+mod inspect;
 mod intelligence;
 mod jtl;
 mod library;
@@ -18,9 +19,14 @@ mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
+    inspect: inspect::Inspect,
     lib: library::Library,
     preview: Option<std::sync::Arc<RenderImage>>,
-    cache: std::collections::VecDeque<(PathBuf, std::sync::Arc<RenderImage>)>,
+    cache: std::collections::VecDeque<(
+        PathBuf,
+        std::sync::Arc<RenderImage>,
+        Option<std::sync::Arc<RenderImage>>,
+    )>,
     decoding: bool,
     requested: Option<PathBuf>,
     photos: Vec<PathBuf>,
@@ -100,7 +106,17 @@ fn collect(paths: Vec<PathBuf>, dcps: bool) -> Vec<PathBuf> {
                 || film::raw(&p)
                 || matches!(
                     film::ext(&p).as_str(),
-                    "jpg" | "jpeg" | "png" | "tiff" | "tif" | "webp" | "bmp"
+                    "jpg"
+                        | "jpeg"
+                        | "png"
+                        | "tiff"
+                        | "tif"
+                        | "webp"
+                        | "bmp"
+                        | "heic"
+                        | "heif"
+                        | "gif"
+                        | "avif"
                 )
         } {
             items.push(p)
@@ -149,6 +165,7 @@ impl Gallery {
         );
         Self {
             lib: library::Library::new(cx),
+            inspect: Default::default(),
             preview: None,
             cache: Default::default(),
             decoding: false,
@@ -264,29 +281,33 @@ impl Gallery {
         .detach()
     }
     fn update_crop(&mut self, cx: &mut Context<Self>) {
+        if let Some(screen) = self.inspect.screen.take() {
+            cx.drop_image(screen, None)
+        }
         if let Some(old) = self.cropped.take() {
             cx.drop_image(old, None)
         }
         if let Some(old) = self.histogram.take() {
             cx.drop_image(old, None)
         }
-        if self.result.is_some() || self.crop == Default::default() {
+        if let Some(old) = self.inspect.marked.take() {
+            cx.drop_image(old, None)
+        }
+        let processed = self.result.is_some() && !self.before;
+        self.inspect.screen = self.inspect.managed.as_ref().map(|p| {
+            if processed {
+                p.clone()
+            } else {
+                inspect::crop_image(p, self.crop)
+            }
+        });
+        if processed {
             return;
         }
         let Some(pic) = &self.preview else { return };
-        let size = pic.size(0);
-        let stride = size.width.0 as u32;
-        let (x, y, w, h) = self.crop.bounds(stride, size.height.0 as u32);
-        let bytes = pic.as_bytes(0).unwrap();
-        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-        for row in y..y + h {
-            let start = ((row * stride + x) * 4) as usize;
-            pixels.extend_from_slice(&bytes[start..start + w as usize * 4])
+        if self.crop != Default::default() {
+            self.cropped = Some(inspect::crop_image(pic, self.crop))
         }
-        let buf = image::RgbaImage::from_raw(w, h, pixels).unwrap();
-        self.cropped = Some(std::sync::Arc::new(RenderImage::new([image::Frame::new(
-            buf,
-        )])));
     }
     fn toggle_favorite(&mut self) -> std::io::Result<()> {
         let Some(photo) = self.photos.get(self.index) else {
@@ -311,6 +332,8 @@ impl Gallery {
         self.lib.confirm = None;
         self.lib.review.clear();
         self.generation += 1;
+        self.inspect = Default::default();
+        self.view.divider = 0.5;
         self.analysis = None;
         self.analyzing = false;
         self.view.reset();
@@ -318,6 +341,7 @@ impl Gallery {
         self.proof = None;
         self.before = false;
         self.preview = None;
+        self.inspect.managed = None;
         self.restore();
         if let Ok(row) = self.visible.binary_search(&self.index) {
             self.listed_scroll
@@ -344,11 +368,13 @@ impl Gallery {
             cx.drop_image(old, None)
         }
         self.preview = None;
+        self.inspect.managed = None;
         self.update_crop(cx);
         self.requested = Some(path.clone());
-        if let Some(i) = self.cache.iter().position(|(p, _)| p == &path) {
+        if let Some(i) = self.cache.iter().position(|(p, _, _)| p == &path) {
             let pair = self.cache.remove(i).unwrap();
             self.preview = Some(pair.1.clone());
+            self.inspect.managed = pair.2.clone();
             self.update_crop(cx);
             self.cache.push_front(pair);
             self.analyze_crop(cx);
@@ -363,7 +389,7 @@ impl Gallery {
             let work = path.clone();
             let res = cx
                 .background_executor()
-                .spawn(async move { film::preview_at(&work, editor::SIZES[size]) })
+                .spawn(async move { film::preview_pair(&work, editor::SIZES[size], true) })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.decoding = false;
@@ -373,13 +399,17 @@ impl Gallery {
                     }
                 } else {
                     match res {
-                        Ok(im) => {
+                        Ok((im, screen)) => {
+                            s.inspect.managed = screen.clone();
                             s.preview = Some(im.clone());
                             s.analyze_crop(cx);
                             s.update_crop(cx);
-                            s.cache.push_front((path, im));
+                            s.cache.push_front((path, im, screen));
                             if s.cache.len() > if size > 1 { 1 } else { 3 } {
-                                if let Some((_, old)) = s.cache.pop_back() {
+                                if let Some((_, old, screen)) = s.cache.pop_back() {
+                                    if let Some(im) = screen {
+                                        cx.drop_image(im, None)
+                                    }
                                     cx.drop_image(old, None)
                                 }
                             }
@@ -594,7 +624,7 @@ impl Gallery {
         } else {
             "tif".into()
         };
-        let wide = edit.p3 && !preview && !hdr && format == 0;
+        let wide = edit.p3 && !hdr && format == 0;
         self.busy = true;
         self.msg = "正在本地显影…".into();
         cx.spawn(async move |this, cx| {
@@ -640,7 +670,7 @@ impl Gallery {
                         };
                         if preview {
                             let mut file = tempfile::Builder::new()
-                                .suffix(if hdr { ".png" } else { ".tif" })
+                                .suffix(if hdr { ".galleryproof.jpg" } else { ".tif" })
                                 .tempfile()
                                 .map_err(|e| e.to_string())?;
                             file.write_all(&b).map_err(|e| e.to_string())?;
@@ -692,9 +722,17 @@ impl Gallery {
                         } else {
                             format!("已保存到原目录 · {}", name(&p))
                         };
+                        if s.result.is_none() || s.before {
+                            s.inspect.original = s
+                                .inspect
+                                .screen
+                                .clone()
+                                .or_else(|| s.cropped.clone())
+                                .or_else(|| s.preview.clone());
+                        }
                         s.result = Some(p.clone());
+                        s.before = false;
                         s.request(p, cx);
-                        s.before = false
                     }
                     Err(e) => s.msg = e,
                 }
@@ -711,7 +749,7 @@ impl Gallery {
             .py_2()
             .text_sm()
             .cursor_pointer()
-            .bg(rgb(if on { 0xc5f4d8 } else { 0x263139 }))
+            .bg(rgb(if on { self.inspect.tint(0xc5f4d8,100) } else { 0x263139 }))
             .text_color(rgb(if on { 0x103528 } else { 0xe4ebf0 }))
             .hover(|d| d.bg(rgb(0x547769)).text_color(rgb(0xffffff)))
             .child(div().truncate().child(label))
@@ -766,7 +804,7 @@ impl Gallery {
                             8 => s.edit.skin = !s.edit.skin,
                             9 => {
                                 s.edit.size = (s.edit.size + 1) % 4;
-                                for (_, im) in s.cache.drain(..) {
+                                for (_, im,screen) in s.cache.drain(..) {if let Some(im)=screen{cx.drop_image(im,None)}
                                     cx.drop_image(im, None)
                                 }
                                 if let Some(p) = s.photos.get(s.index).cloned() {
@@ -862,9 +900,21 @@ impl Gallery {
                     940_000_001=>s.navigate(true,cx),
                     940_000_002=>s.view.grid=!s.view.grid,
                     940_000_003=>s.view.reset(),
+                    940_000_004 => s.inspect.split=!s.inspect.split,
+                    940_000_005 => {
+                        s.inspect.snapshot=s.inspect.screen.clone().or_else(||s.cropped.clone()).or_else(||s.preview.clone());
+                        s.inspect.split=true
+                    }
+                    940_000_006 => s.inspect.snapshot=None,
+                    940_000_007 => {s.inspect.mark=!s.inspect.mark;s.update_crop(cx)},
+                    940_000_008 => s.view.divider=0.5,
+                    #[cfg(windows)]
+                    940_000_009 => s.show_hdr(cx),
+                    940_000_013 => s.view.divider=(s.view.divider-0.05).max(0.),
+                    940_000_014 => s.view.divider=(s.view.divider+0.05).min(1.),
                     940_000_010..=940_000_012=>{
                      if let Some(&(crop,_))=s.analysis.as_ref().and_then(|a|a.choices.get(id-940_000_010)){
-                       s.crop=crop;s.view.reset();s.update_crop(cx)
+                       s.inspect.snapshot=None;s.inspect.original=None;s.crop=crop;s.view.reset();s.update_crop(cx)
                      }
                     }
                     920_000_000 if s.indexing=>s.library_action(11,cx),
@@ -884,7 +934,7 @@ impl Gallery {
                     }
                     920_000_002 => s.develop(false, false, true, cx),
                     920_000_010..=920_000_024 => {
-                        s.crop.edit(id - 920_000_010);
+                        s.inspect.snapshot=None;s.inspect.original=None;s.crop.edit(id - 920_000_010);
                         s.update_crop(cx)
                     }
                     10..=99 if s.engine == id - 10 => return,
@@ -925,6 +975,7 @@ impl Gallery {
 }
 impl Render for Gallery {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.inspect_preview(cx);
         let (e, _, looks) = &self.modes[self.engine];
         let j = e == "jtl";
         let locked = !self.ordinary
@@ -949,7 +1000,7 @@ impl Render for Gallery {
             .flex_col()
             .w(px(214.))
             .flex_shrink_0()
-            .bg(rgb(0x182128))
+            .bg(rgb(self.inspect.tint(0x121920, 5)))
             .rounded_2xl()
             .p_2()
             .child(self.search.clone())
@@ -1033,7 +1084,7 @@ impl Render for Gallery {
             .w(px(286.))
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(rgb(0x182128))
+            .bg(rgb(self.inspect.tint(0x121920, 5)))
             .rounded_2xl()
             .p_3();
         let label = |n: usize| {
@@ -1419,7 +1470,16 @@ impl Render for Gallery {
         if movie {
             stage = stage.child(self.btn(950000018, "▶ 使用系统播放器播放".into(), true, cx))
         } else if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
-            stage = stage.child(self.surface(im.clone(), cx))
+            stage = stage.child(
+                self.surface(
+                    self.inspect
+                        .marked
+                        .clone()
+                        .or_else(|| self.inspect.screen.clone())
+                        .unwrap_or_else(|| im.clone()),
+                    cx,
+                ),
+            )
         } else if p.is_none() {
             stage = stage.child(
                 div()
@@ -1441,25 +1501,47 @@ impl Render for Gallery {
         } else {
             stage = stage.child("预览不可用")
         }
-        if self.histogram.is_none() {
-            if let Some(pic) = self.cropped.as_ref().or(self.preview.as_ref()) {
-                self.histogram = Some(controls::histogram(pic))
-            }
-        }
         let mut tools = div().flex().flex_wrap().gap_1().items_center();
-        if p.is_some() {
+        if movie {
+            tools = tools
+                .child(self.btn(940_000_000, "上一张".into(), false, cx))
+                .child(self.btn(940_000_001, "下一张".into(), false, cx));
+        }
+        if p.is_some() && !movie {
             tools = tools
                 .child(self.btn(940_000_000, "上一张".into(), false, cx))
                 .child(self.btn(940_000_001, "下一张".into(), false, cx))
                 .child(self.btn(940_000_002, "网格".into(), self.view.grid, cx))
                 .child(self.btn(940_000_003, "适应".into(), false, cx))
+                .child(self.btn(940_000_004, "A/B 分屏".into(), self.inspect.split, cx))
+                .child(self.btn(
+                    940_000_005,
+                    "当前存为 A".into(),
+                    self.inspect.snapshot.is_some(),
+                    cx,
+                ))
+                .child(self.btn(940_000_006, "A 恢复原片".into(), false, cx))
+                .child(self.btn(940_000_007, "明暗警告".into(), self.inspect.mark, cx))
+                .when(!movie, |d| {
+                    d.child(self.btn(940_000_009, "Windows HDR".into(), false, cx))
+                })
+                .when(self.inspect.split, |d| {
+                    d.child(self.btn(940_000_013, "−".into(), false, cx))
+                        .child(self.btn(
+                            940_000_008,
+                            format!("A {:.0}% · 居中", 100. * self.view.divider),
+                            false,
+                            cx,
+                        ))
+                        .child(self.btn(940_000_014, "+".into(), false, cx))
+                })
         }
         if let Some(chart) = &self.histogram {
             tools = tools.child(
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().text_xs().child("RGB · 亮度"))
+                    .child(div().text_xs().child(self.inspect.stats.clone()))
                     .child(img(chart.clone()).w(px(180.)).h(px(64.))),
             )
         }
@@ -1625,7 +1707,7 @@ impl Render for Gallery {
             .flex_col()
             .gap_3()
             .p_4()
-            .bg(rgb(0x0e151a))
+            .bg(rgb(self.inspect.tint(0x0a1016, 3)))
             .text_color(rgb(0xeaf1ee))
             .font_family("Microsoft YaHei UI")
             .child(bar)
@@ -1653,7 +1735,7 @@ impl Render for Gallery {
                     .id("credit")
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(rgb(0xc5f4d8))
+                    .text_color(rgb(self.inspect.tint(0xc5f4d8, 100)))
                     .child("Jiangtherapee-to-Leica 1.3.4 ↗ · 姜尧耕 · 仅限非商业使用")
                     .on_click(|_, _, cx| {
                         cx.open_url("https://github.com/y-g-jiang/Jiangtherapee-To-Leica")

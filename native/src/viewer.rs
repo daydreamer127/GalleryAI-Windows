@@ -14,6 +14,9 @@ pub struct View {
     drag: Option<Point<Pixels>>,
     zoom: Option<f32>,
     pub grid: bool,
+    pub divider: f32,
+    moving: bool,
+    line: Rc<Cell<(f32, f32)>>,
 }
 impl View {
     pub fn reset(&mut self) {
@@ -61,6 +64,21 @@ impl Gallery {
     ) -> impl IntoElement + use<> {
         let view = &self.view;
         let grid = view.grid;
+        let a = self
+            .inspect
+            .split
+            .then(|| {
+                self.inspect
+                    .snapshot
+                    .clone()
+                    .or_else(|| self.inspect.original.clone())
+                    .or_else(|| self.inspect.screen.clone())
+                    .or_else(|| self.cropped.clone())
+                    .or_else(|| self.preview.clone())
+            })
+            .flatten();
+        let line = view.line.clone();
+        let divider = view.divider;
         let frame = view.frame.clone();
         let zoom = view.zoom;
         let pan = view.pan;
@@ -76,7 +94,13 @@ impl Gallery {
                 MouseButton::Left,
                 cx.listener(|s, event: &MouseDownEvent, w, cx| {
                     w.focus(&s.focus);
-                    if event.click_count == 2 {
+                    let (left, width) = s.view.line.get();
+                    s.view.moving = s.inspect.split
+                        && (f32::from(event.position.x) - left - s.view.divider * width).abs()
+                            < 12.;
+                    if s.view.moving {
+                        s.view.drag = None
+                    } else if event.click_count == 2 {
                         s.view.reset()
                     } else {
                         s.view.drag = Some(event.position)
@@ -89,7 +113,12 @@ impl Gallery {
                     s.view.drag = None;
                     return;
                 }
-                if let Some(prev) = s.view.drag {
+                if s.view.moving {
+                    let (left, width) = s.view.line.get();
+                    s.view.divider =
+                        ((f32::from(event.position.x) - left) / width.max(1.)).clamp(0., 1.);
+                    cx.notify()
+                } else if let Some(prev) = s.view.drag {
                     s.view.pan += event.position - prev;
                     s.view.drag = Some(event.position);
                     s.view.limit();
@@ -98,11 +127,17 @@ impl Gallery {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|s, _, _, _| s.view.drag = None),
+                cx.listener(|s, _, _, _| {
+                    s.view.drag = None;
+                    s.view.moving = false
+                }),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|s, _, _, _| s.view.drag = None),
+                cx.listener(|s, _, _, _| {
+                    s.view.drag = None;
+                    s.view.moving = false
+                }),
             )
             .child(
                 canvas(
@@ -129,6 +164,25 @@ impl Gallery {
                         let origin = center + offset - point(px(width / 2.), px(height / 2.));
                         let area = Bounds::new(origin, size(px(width), px(height)));
                         let _ = window.paint_image(area, Default::default(), im, 0, false);
+                        line.set((origin.x.into(), width));
+                        if let Some(a) = a {
+                            let clip = Bounds::new(origin, size(px(width * divider), px(height)));
+                            window.with_content_mask(Some(ContentMask { bounds: clip }), |win| {
+                                let _ = win.paint_image(area, Default::default(), a, 0, false);
+                            });
+                            let pos = point(origin.x + px(width * divider), origin.y);
+                            window.paint_quad(fill(
+                                Bounds::new(pos, size(px(2.), px(height))),
+                                rgb(0xffffff),
+                            ));
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    pos + point(px(-4.), px(height / 2. - 14.)),
+                                    size(px(10.), px(28.)),
+                                ),
+                                rgb(0xffffff),
+                            ));
+                        }
                         if grid {
                             for t in [1. / 3., 2. / 3.] {
                                 for (thick, color) in [(2., 0x00000066), (1., 0xffffffbb)] {
@@ -194,18 +248,24 @@ impl Gallery {
                     });
                     let mut messages = vec![];
                     let mut subject = None;
+                    let mut mask = vec![];
                     for (i, path) in models.iter().enumerate() {
+                        if i == 0 {
+                            continue;
+                        }
                         if let Some(path) = path {
-                            match intelligence::model(
-                                path,
-                                if i == 0 { "nima" } else { "subject" },
-                                &proxy,
-                            ) {
-                                Ok(v) if i == 0 => messages.push(format!(
-                                    "NIMA {:.2} / 10",
-                                    v.parse::<f32>().unwrap_or_default()
-                                )),
+                            match intelligence::model(path, "subject", &proxy) {
                                 Ok(v) => {
+                                    use base64::Engine;
+                                    if let Some(raw) = v.split_whitespace().nth(2) {
+                                        if let Ok(m) =
+                                            base64::engine::general_purpose::STANDARD.decode(raw)
+                                        {
+                                            if m.len() == 6400 {
+                                                mask = m;
+                                            }
+                                        }
+                                    }
                                     let nums = v
                                         .split_whitespace()
                                         .filter_map(|x| x.parse::<f32>().ok())
@@ -221,11 +281,43 @@ impl Gallery {
                             }
                         }
                     }
-                    Some(composition::Analysis::with_subject(
-                        proxy,
+                    let mut analysis = composition::Analysis::with_subject(
+                        proxy.clone(),
                         subject,
                         messages.join(" · "),
-                    ))
+                        mask,
+                    );
+                    if let Some(path) = &models[0] {
+                        let mut samples = vec![proxy];
+                        for (crop, _) in &analysis.choices {
+                            samples.push(
+                                crop.apply(image::DynamicImage::ImageRgb8(samples[0].clone()))
+                                    .into_rgb8(),
+                            )
+                        }
+                        let values = match intelligence::batch(path, "nima", &samples) {
+                            Ok(scores) => scores
+                                .lines()
+                                .filter_map(|s| s.parse::<f32>().ok())
+                                .collect::<Vec<_>>(),
+                            Err(e) => {
+                                analysis.model_info.push_str(&e);
+                                vec![]
+                            }
+                        };
+                        if values.len() == samples.len() {
+                            analysis
+                                .model_info
+                                .push_str(&format!(" NIMA {:.2} / 10", values[0]));
+                            let values = values.into_iter().skip(1);
+                            for ((_, rating), n) in analysis.choices.iter_mut().zip(values) {
+                                *rating = (*rating as f32 * (0.8 + 0.02 * n)).round() as u32;
+                            }
+                            analysis.choices.sort_by_key(|v| std::cmp::Reverse(v.1));
+                            analysis.model_info.push_str(" · NIMA 候选重排");
+                        }
+                    }
+                    Some(analysis)
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {

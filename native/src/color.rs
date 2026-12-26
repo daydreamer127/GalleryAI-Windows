@@ -131,13 +131,23 @@ impl Grid {
     }
     pub fn grade(&self, input: Rgb, mix: f32, protect: bool) -> Rgb {
         let [r, g, b] = input.map(|v| v.clamp(0., 1.));
-        let m = if protect && r > g && g > b && r - b > 0.08 && r > 0.32 {
-            mix * 0.55
-        } else {
-            mix
-        };
         let q = self.sample([b, g, r].map(|v| v.clamp(0., 1.) * (self.dims[0] - 1) as f32));
         let p = [r, g, b];
+        let mut m = mix;
+        if protect && r > b && r > g {
+            let original = lab(p);
+            let [l, a, y] = original;
+            let confidence = (1. - ((a - 17.) / 22.).powi(2) - ((y - 20.) / 26.).powi(2))
+                .clamp(0., 1.)
+                * ((l - 8.) / 14.).clamp(0., 1.);
+            if confidence > 0. {
+                let shifted = lab(std::array::from_fn(|i| {
+                    (p[i] + (q[i] - p[i]) * mix).clamp(0., 1.)
+                }));
+                let error = de00(original, shifted);
+                m *= 1. - confidence * (1. - 6. / error.max(6.));
+            }
+        }
         std::array::from_fn(|i| p[i] + (q[i] - p[i]) * m)
     }
 }
@@ -296,4 +306,67 @@ impl Profile {
         ]
         .map(encode)
     }
+}
+
+// D65 Lab and CIEDE2000, adapted from GalleryAI LutProfiler.kt.
+fn lab(rgb: Rgb) -> Rgb {
+    let [r, g, b] = rgb.map(linear);
+    let f = |v: f32| {
+        if v > 0.00885645 {
+            v.cbrt()
+        } else {
+            7.787 * v + 16. / 116.
+        }
+    };
+    let x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047);
+    let y = f(0.2126729 * r + 0.7151522 * g + 0.072175 * b);
+    let z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
+    [116. * y - 16., 500. * (x - y), 200. * (y - z)]
+}
+fn de00([l, a, b]: Rgb, [m, u, v]: Rgb) -> f32 {
+    let k = |c: f32| {
+        let p = c.powi(7);
+        (p / (p + 6103515625.)).sqrt()
+    };
+    let g = 1.5 - 0.5 * k((a.hypot(b) + u.hypot(v)) * 0.5);
+    let polar = |x: f32, y: f32| {
+        (
+            (x * g).hypot(y),
+            y.atan2(x * g).to_degrees().rem_euclid(360.),
+        )
+    };
+    let (c, h) = polar(a, b);
+    let (d, j) = polar(u, v);
+    let delta = if c * d == 0. {
+        0.
+    } else if j - h > 180. {
+        j - h - 360.
+    } else if j - h < -180. {
+        j - h + 360.
+    } else {
+        j - h
+    };
+    let hue = if c * d == 0. {
+        h + j
+    } else {
+        (h + delta * 0.5).rem_euclid(360.)
+    };
+    let cos = |t: f32| t.to_radians().cos();
+    let t = 1. - 0.17 * cos(hue - 30.) + 0.24 * cos(2. * hue) + 0.32 * cos(3. * hue + 6.)
+        - 0.20 * cos(4. * hue - 63.);
+    let q = ((l + m) * 0.5 - 50.).powi(2);
+    let chroma = (c + d) * 0.5;
+    let dl = (m - l) / (1. + 0.015 * q / (20. + q).sqrt());
+    let dc = (d - c) / (1. + 0.045 * chroma);
+    let dh = 2. * (c * d).sqrt() * (delta * 0.5).to_radians().sin() / (1. + 0.015 * chroma * t);
+    let rt = -2.
+        * k(chroma)
+        * (60. * (-((hue - 275.) / 25.).powi(2)).exp())
+            .to_radians()
+            .sin();
+    (dl * dl + dc * dc + dh * dh + rt * dc * dh).max(0.).sqrt()
+}
+#[test]
+fn sharma_reference() {
+    assert!((de00([50., 2.6772, -79.7751], [50., 0., -82.7485]) - 2.0425).abs() < 0.0002)
 }

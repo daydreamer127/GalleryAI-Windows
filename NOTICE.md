@@ -21,3 +21,9 @@ bundled/film 包含 [AnyCam GPL 版本 a2f1ab7](https://github.com/benbaobaoshig
 ## 分发提醒
 
 分发修改版时请标记变更及日期，并保留许可和署名。分发 GPL 程序二进制时请按 GPL 第 6 条提供完整对应源码、构建和安装脚本，同时检查随附运行时、库及模型的独立义务。公开源码版本不附带 Windows 运行时。请勿将含个人配置和可选资源的旧版便携包直接重新发布。
+
+## 0.14.0 本地媒体和算法
+
+本次修改参考上述 GalleryAI 源码的 CompositionRules.kt、LutProfiler.kt 与 HdrXdr.kt。Windows 显示使用 WCS、D3D11 和 DXGI。分类与场景融合使用本机 MobileNet，不含 Google ML Kit。
+
+media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pillow-heif（含 libheif、libde265、x265）、tesserocr 及其本机库、Apache-2.0 的 Tesseract 简中与英文数据。保留各自的许可证，参见 media/LICENSE.txt、media/*.dist-info/licenses/、media/tessdata/LICENSE。构建输入、下载地址与 SHA-256 见 ai/media-lock.json。相关上游源码可见 https://github.com/bigcat88/pillow_heif 、https://github.com/strukturag/libheif 、https://github.com/strukturag/libde265 、https://bitbucket.org/multicoreware/x265_git 、https://github.com/sirfz/tesserocr 、https://github.com/tesseract-ocr/tesseract 。公开再发行前应核实所附二进制的对应源码和许可义务及当地编解码专利要求。

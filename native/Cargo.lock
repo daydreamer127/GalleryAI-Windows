@@ -1576,11 +1576,13 @@ dependencies = [
 
 [[package]]
 name = "gallery-ai"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64",
+ "cc",
  "chrono",
  "gpui",
+ "half",
  "image",
  "kamadak-exif",
  "serde_json",

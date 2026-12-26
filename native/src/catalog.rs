@@ -9,20 +9,22 @@ use std::{
 pub const LEGACY: u128 = 1 << 63;
 pub type Index = BTreeMap<PathBuf, (u64, u128, String)>;
 fn location() -> Option<PathBuf> {
-    super::favorites_file().map(|p| p.with_file_name("mobilenet-v2-face.json"))
+    super::favorites_file().map(|p| p.with_file_name("mobilenet-v2-scenes.json"))
 }
 pub fn load() -> Index {
     let mut tags: Index = location()
         .and_then(|p| fs::read(p).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
-    if let Some(old) = super::favorites_file()
-        .and_then(|p| fs::read(p.with_file_name("mobilenet-v2.json")).ok())
-        .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
-    {
-        for (path, mut record) in old {
-            record.1 |= LEGACY;
-            tags.entry(path).or_insert(record);
+    for file in ["mobilenet-v2-face.json", "mobilenet-v2.json"] {
+        if let Some(old) = super::favorites_file()
+            .and_then(|p| fs::read(p.with_file_name(file)).ok())
+            .and_then(|b| serde_json::from_slice::<Index>(&b).ok())
+        {
+            for (path, mut record) in old {
+                record.1 |= LEGACY;
+                tags.entry(path).or_insert(record);
+            }
         }
     }
     tags
@@ -38,10 +40,19 @@ fn save(index: &Index) -> io::Result<()> {
 }
 fn label(i: usize, classes: &[&str], zh: &serde_json::Value) -> String {
     let group = match i {
-        0..=6 => "鱼",
+        0..=6 => "鱼 动物 水下",
+        25..=68 => "爬行动物 两栖动物",
+        69..=79 => "昆虫 蜘蛛",
+        101..=126 => "动物",
+        286..=397 => "动物 野生动物",
+        970 | 972..=980 => "风景 自然 户外 landscape",
+        984..=990 => "植物 自然",
+        436 | 468 | 511 | 609 | 627 | 656 | 661 | 705 | 717 | 751 | 817 | 864 | 867 => {
+            "汽车 交通工具 car"
+        }
         7..=24 | 80..=100 | 127..=146 => "鸟",
-        151..=268 => "狗",
-        281..=285 => "猫",
+        151..=268 => "狗 宠物 动物",
+        281..=285 => "猫 宠物 动物",
         924..=969 => "食物",
         _ => "",
     };
@@ -127,7 +138,7 @@ pub fn classify(
                 .filter_map(|n| n.parse::<usize>().ok())
                 .filter(|&i| i < classes.len())
                 .collect();
-            if ids.len() != 3 {
+            if ids.len() < 3 {
                 return Err(io::Error::other("AI 分类器未返回标签，请检查模型和运行库"));
             }
             let text = ids

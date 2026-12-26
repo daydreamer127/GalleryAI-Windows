@@ -54,6 +54,24 @@ impl Crop {
     }
 }
 pub fn oriented(path: &std::path::Path) -> image::ImageResult<DynamicImage> {
+    if matches!(crate::film::ext(path).as_str(), "heic" | "heif" | "avif") {
+        let dir = std::env::current_exe()?.with_file_name("media");
+        let mut cmd = std::process::Command::new(dir.join("python.exe"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out = cmd
+            .current_dir(dir)
+            .args(["-I", "media.py", "decode"])
+            .arg(path.canonicalize()?)
+            .output()?;
+        if !out.status.success() {
+            return Err(std::io::Error::other("HEIF / AVIF 解码失败").into());
+        }
+        return image::load_from_memory(&out.stdout);
+    }
     use image::ImageDecoder;
     let mut decoder = image::ImageReader::open(path)?
         .with_guessed_format()?

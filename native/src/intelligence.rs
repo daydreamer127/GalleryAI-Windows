@@ -34,11 +34,14 @@ pub fn photo(im: &RenderImage) -> image::DynamicImage {
     )
 }
 pub fn model(path: &Path, mode: &str, proxy: &image::RgbImage) -> R<String> {
+    batch(path, mode, std::slice::from_ref(proxy))
+}
+pub fn batch(path: &Path, mode: &str, images: &[image::RgbImage]) -> R<String> {
     let root = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("film");
-    let side = if mode == "nima" { 224 } else { 320 };
-    let pixels = image::imageops::resize(proxy, side, side, image::imageops::FilterType::Triangle);
+    let side = if mode == "subject" { 320 } else { 224 };
+
     let mut child = hidden(&mut Command::new(root.join("runtime/bin/java.exe")))
         .current_dir(root)
         .args([
@@ -54,7 +57,17 @@ pub fn model(path: &Path, mode: &str, proxy: &image::RgbImage) -> R<String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let sent = child.stdin.take().unwrap().write_all(&pixels);
+    let sent = {
+        let mut pipe = child.stdin.take().unwrap();
+        images.iter().try_for_each(|im| {
+            pipe.write_all(&image::imageops::resize(
+                im,
+                side,
+                side,
+                image::imageops::FilterType::Triangle,
+            ))
+        })
+    };
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if sent.is_err() || !out.status.success() || s.is_empty() {
@@ -73,13 +86,25 @@ pub fn ocr(
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>(),
     );
-    let mut child = hidden(&mut Command::new(system(
-        "WindowsPowerShell/v1.0/powershell.exe",
-    )))
-    .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &script])
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .spawn()
+    let dir = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .with_file_name("media");
+    let mut child = if dir.join("python.exe").is_file() {
+        hidden(&mut Command::new(dir.join("python.exe")))
+            .current_dir(dir)
+            .args(["-I", "media.py", "ocr"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+    } else {
+        hidden(&mut Command::new(system(
+            "WindowsPowerShell/v1.0/powershell.exe",
+        )))
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    }
     .map_err(|e| e.to_string())?;
     let mut input = child.stdin.take().unwrap();
     let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();

@@ -113,7 +113,10 @@ impl Gallery {
                 } else {
                     s.photos.get(s.index).cloned()
                 };
-                for (_, im) in s.cache.drain(..) {
+                for (_, im, screen) in s.cache.drain(..) {
+                    if let Some(im) = screen {
+                        cx.drop_image(im, None)
+                    }
                     cx.drop_image(im, None)
                 }
                 for im in s.lib.thumbs.drain().filter_map(|(_, im)| im) {
@@ -148,6 +151,7 @@ impl Gallery {
                     s.lib.confirm = None;
                     s.lib.review.clear();
                     s.preview = None;
+                    s.inspect = Default::default();
                     s.result = None;
                     s.requested = None;
                     s.update_crop(cx);
@@ -223,6 +227,7 @@ impl Gallery {
             "folder.json",
             "mobilenet-v2.json",
             "mobilenet-v2-face.json",
+            "mobilenet-v2-scenes.json",
             "ocr.json",
         ] {
             let f = base.with_file_name(n);
@@ -307,7 +312,38 @@ impl Gallery {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { intelligence::review(im, url, model, key) })
+                .spawn(async move {
+                    intelligence::review(im.clone(), url, model, key).or_else(|err| {
+                        let photo = intelligence::photo(&im).thumbnail(400, 400).into_rgb8();
+                        let avg = photo
+                            .pixels()
+                            .map(|p| {
+                                0.213 * p[0] as f32 + 0.715 * p[1] as f32 + 0.072 * p[2] as f32
+                            })
+                            .sum::<f32>()
+                            / photo.pixels().len() as f32;
+                        let a =
+                            composition::Analysis::with_subject(photo, None, String::new(), vec![]);
+                        let advice = if avg < 85. {
+                            "提升阴影并检查暗部"
+                        } else if avg > 175. {
+                            "降低曝光并检查高光"
+                        } else {
+                            "保持曝光，微调对比度"
+                        };
+                        Ok::<_, String>(format!(
+                            "{err} · 离线评议：{}，构图 {} 分，建议 {}，{}",
+                            if a.portrait {
+                                "人像"
+                            } else {
+                                "按边缘定位"
+                            },
+                            a.score(Default::default()),
+                            crop::RATIOS[a.choices[0].0.ratio].0,
+                            advice
+                        ))
+                    })
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;

@@ -20,6 +20,7 @@ pub fn encode(base: &RgbImage, gain: &RgbImage) -> image::ImageResult<Vec<u8>> {
     let mut second = xmp(
         r#"hdrgm:GainMapMin="0" hdrgm:GainMapMax="2.321928095" hdrgm:Gamma="1" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="2.321928095" hdrgm:BaseRenditionIsHDR="False">"#,
     );
+    second.extend(iso_segment(true, 2.321928));
     second.splice(0..0, [255, 216]);
     second.extend_from_slice(&jpeg(gain)?[2..]);
     combine(jpeg(base)?, second)
@@ -29,6 +30,7 @@ fn combine(main: Vec<u8>, second: Vec<u8>) -> image::ImageResult<Vec<u8>> {
     let mut out = vec![255, 216];
     out.extend(xmp(&format!(r#"xmlns:Container="http://ns.google.com/photos/1.0/container/" xmlns:Item="http://ns.google.com/photos/1.0/container/item/"><Container:Directory><rdf:Seq><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="Primary" Item:Mime="image/jpeg"/></rdf:li><rdf:li rdf:parseType="Resource"><Container:Item Item:Semantic="GainMap" Item:Mime="image/jpeg" Item:Length="{size}"/></rdf:li></rdf:Seq></Container:Directory>"#)));
 
+    out.extend(iso_segment(false, 0.));
     let first = (out.len() + 90 + main.len() - 2) as u32;
     let offset = first - out.len() as u32 - 8;
     out.extend_from_slice(b"\xff\xe2\x00\x58MPF\0MM\0*\0\0\0\x08\0\x03");
@@ -75,30 +77,125 @@ pub fn proof(base: &mut RgbImage, gain: &RgbImage) {
         }
     }
 }
-// Preserve per-channel transfer metadata while recropping the source gain JPEG.
-pub fn rebuild(
+
+const ISO: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
+fn iso_segment(map: bool, max: f32) -> Vec<u8> {
+    let mut payload = ISO.to_vec();
+    payload.extend([0; 4]);
+    if map {
+        payload.push(0x40);
+        for value in [0., max, 0., max, 1., 0., 0.] {
+            payload.extend(((value * 1_000_000.).round() as i32).to_be_bytes());
+            payload.extend(1_000_000u32.to_be_bytes());
+        }
+    }
+    let mut seg = vec![255, 226];
+    seg.extend(((payload.len() + 2) as u16).to_be_bytes());
+    seg.extend(payload);
+    seg
+}
+#[derive(Clone, Copy)]
+struct Curve {
+    min: f32,
+    max: f32,
+    gamma: f32,
+    sdr: f32,
+    hdr: f32,
+}
+impl Curve {
+    fn apply(self, base: f32, gain: u8) -> f32 {
+        let t = (gain as f32 / 255.).powf(1. / self.gamma);
+        ((base + self.sdr) * (self.min + (self.max - self.min) * t).exp2() - self.hdr).max(0.)
+    }
+}
+fn iso(bytes: &[u8]) -> Option<[Curve; 3]> {
+    let flags = *bytes.get(4)?;
+    if bytes[..2] != [0, 0] || flags & 4 != 0 {
+        return None;
+    }
+    let mut words = bytes[5..]
+        .chunks_exact(4)
+        .map(|v| u32::from_be_bytes(v.try_into().unwrap()));
+    let common = if flags & 8 != 0 {
+        Some(words.next()?)
+    } else {
+        None
+    };
+    let mut read = |signed: bool| {
+        let n = words.next()?;
+        let d = match common {
+            Some(v) => v,
+            None => words.next()?,
+        };
+        (d != 0).then_some((if signed { n as i32 as f32 } else { n as f32 }) / d as f32)
+    };
+    if read(false)? > read(false)? {
+        return None;
+    }
+    let mut channel = || {
+        Some(Curve {
+            min: read(true)?,
+            max: read(true)?,
+            gamma: read(false)?,
+            sdr: read(true)?,
+            hdr: read(true)?,
+        })
+    };
+    let c = channel()?;
+    Some(if flags & 128 == 0 {
+        [c; 3]
+    } else {
+        [c, channel()?, channel()?]
+    })
+}
+fn adobe(xml: &str) -> Option<[Curve; 3]> {
+    if xml.contains("BaseRenditionIsHDR=\"True\"") {
+        return None;
+    }
+    let field = |name: &str, default: f32| -> Option<[f32; 3]> {
+        if let Some((_, tail)) = xml.split_once(&format!("hdrgm:{name}=\"")) {
+            return Some([tail.split('"').next()?.parse().ok()?; 3]);
+        }
+        if let Some((_, tail)) = xml.split_once(&format!("<hdrgm:{name}>")) {
+            let mut nums = tail
+                .split("</hdrgm:")
+                .next()?
+                .split("<rdf:li>")
+                .skip(1)
+                .filter_map(|v| v.split('<').next()?.trim().parse().ok());
+            return Some([nums.next()?, nums.next()?, nums.next()?]);
+        }
+        Some([default; 3])
+    };
+    let min = field("GainMapMin", 0.)?;
+    let max = field("GainMapMax", 1.)?;
+    let gamma = field("Gamma", 1.)?;
+    let sdr = field("OffsetSDR", 1. / 64.)?;
+    let hdr = field("OffsetHDR", 1. / 64.)?;
+    Some(std::array::from_fn(|i| Curve {
+        min: min[i],
+        max: max[i],
+        gamma: gamma[i],
+        sdr: sdr[i],
+        hdr: hdr[i],
+    }))
+}
+fn map_for(
     path: &std::path::Path,
-    main: Vec<u8>,
     crop: crate::crop::Crop,
-) -> crate::color::Result<Vec<u8>> {
+) -> crate::color::Result<(RgbImage, [Curve; 3])> {
     use image::ImageDecoder;
     let mut dec = image::ImageReader::open(path)?.into_decoder()?;
-    if dec.orientation()? != image::metadata::Orientation::NoTransforms {
-        return Err("带旋转标记的 HDR 请导出 SDR".into());
-    }
-    let (w, h) = dec.dimensions();
+    let orientation = dec.orientation()?;
     let data = std::fs::read(path)?;
-    let mut index = None;
     for (i, _) in data
         .windows(2)
         .enumerate()
+        .skip(1)
         .filter(|(_, m)| *m == [255, 216])
     {
-        if i == 0 {
-            continue;
-        }
         let mut pos = i + 2;
-        let mut metadata = vec![];
+        let mut curves = None;
         while let Some([255, marker, a, b]) = data.get(pos..pos + 4) {
             if !(224..=239).contains(marker) {
                 break;
@@ -107,40 +204,166 @@ pub fn rebuild(
             if n < 2 {
                 break;
             }
-            let Some(seg) = data.get(pos..pos + 2 + n) else {
+            let Some(seg) = data.get(pos + 4..pos + 2 + n) else {
                 break;
             };
-            if *marker == 225 && seg.windows(6).any(|v| v == b"hdrgm:") {
-                let xml = String::from_utf8_lossy(seg);
-                if xml.contains("BaseRenditionIsHDR=\"True\"") {
-                    return Err("不支持 HDR 基础图".into());
-                }
-                metadata.extend_from_slice(seg)
+            if *marker == 226 && seg.starts_with(ISO) {
+                curves = iso(&seg[ISO.len()..]).or(curves)
+            }
+            if *marker == 225 && curves.is_none() && seg.windows(6).any(|s| s == b"hdrgm:") {
+                curves = adobe(&String::from_utf8_lossy(seg))
             }
             pos += n + 2
         }
-        if !metadata.is_empty() {
-            index = Some((i, metadata));
-            break;
+        if let Some(curves) = curves {
+            if curves.iter().any(|c| {
+                !(0.0001..=100.).contains(&c.gamma)
+                    || !(-32. ..=32.).contains(&c.min)
+                    || !(c.min..=32.).contains(&c.max)
+                    || !(0. ..=1.).contains(&c.sdr)
+                    || !(0. ..=1.).contains(&c.hdr)
+            }) {
+                return Err("增益图参数异常".into());
+            }
+            let mut map = image::load_from_memory(&data[i..])?;
+            map.apply_orientation(orientation);
+            // Resolve the crop in base-image coordinates before scaling to gain-map space.
+            let (mut w, mut h) = dec.dimensions();
+            if matches!(
+                orientation,
+                image::metadata::Orientation::Rotate90
+                    | image::metadata::Orientation::Rotate270
+                    | image::metadata::Orientation::Rotate90FlipH
+                    | image::metadata::Orientation::Rotate270FlipH
+            ) {
+                std::mem::swap(&mut w, &mut h)
+            }
+            let (x, y, cw, ch) = crop.bounds(w, h);
+            let scale = |v: u32, m: u32, b: u32| (v as u64 * m as u64 / b as u64) as u32;
+            let left = scale(x, map.width(), w);
+            let top = scale(y, map.height(), h);
+            return Ok((
+                map.crop_imm(
+                    left,
+                    top,
+                    (scale(x + cw, map.width(), w) - left).max(1),
+                    (scale(y + ch, map.height(), h) - top).max(1),
+                )
+                .into_rgb8(),
+                curves,
+            ));
         }
     }
-    let (i, meta) = index.ok_or("未发现支持的 Adobe XMP 增益图")?;
-    let map = image::load_from_memory(&data[i..])?.into_rgb8();
-    let (x, y, cw, ch) = crop.bounds(w, h);
-    let (mw, mh) = map.dimensions();
-    let scale = |a: u32, b: u32, c: u32| ((a as u64 * b as u64) / c as u64) as u32;
-    let left = scale(x, mw, w);
-    let top = scale(y, mh, h);
-    let part = image::imageops::crop_imm(
-        &map,
-        left,
-        top,
-        (scale(x + cw, mw, w) - left).max(1),
-        (scale(y + ch, mh, h) - top).max(1),
-    )
-    .to_image();
+    Err("未找到支持的 SDR 底图和 ISO / Adobe 增益图".into())
+}
+pub fn rebuild(
+    path: &std::path::Path,
+    main: Vec<u8>,
+    crop: crate::crop::Crop,
+) -> crate::color::Result<Vec<u8>> {
+    let (map, curves) = map_for(path, crop)?;
+    let base = image::load_from_memory(&main)?.into_rgb8();
+    let (w, h) = (base.width().div_ceil(2), base.height().div_ceil(2));
+    let map = image::imageops::resize(&map, w, h, image::imageops::FilterType::Triangle);
+    let max = curves.iter().map(|v| v.max).fold(1f32, f32::max).min(16.);
+    let gain = RgbImage::from_fn(w, h, |x, y| {
+        let mut s = [0f32; 3];
+        let mut t = [0f32; 3];
+        for j in 2 * y..(2 * y + 2).min(base.height()) {
+            for i in 2 * x..(2 * x + 2).min(base.width()) {
+                for c in 0..3 {
+                    let v = crate::color::linear(base.get_pixel(i, j)[c] as f32 / 255.);
+                    s[c] += v;
+                    t[c] += curves[c].apply(v, map.get_pixel(x, y)[c])
+                }
+            }
+        }
+        image::Rgb(std::array::from_fn(|c| {
+            ((t[c] / s[c].max(1e-8)).log2() / max * 255.).round() as u8
+        }))
+    });
     let mut second = vec![255, 216];
-    second.extend(meta);
-    second.extend_from_slice(&jpeg(&part)?[2..]);
+    second.extend(iso_segment(true, max));
+    second.extend(xmp(&format!(r#"hdrgm:GainMapMin="0" hdrgm:GainMapMax="{max}" hdrgm:Gamma="1" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="{max}" hdrgm:BaseRenditionIsHDR="False">"#)));
+    second.extend_from_slice(&jpeg(&gain)?[2..]);
     Ok(combine(main, second)?)
+}
+#[test]
+fn iso_roundtrip() {
+    let seg = iso_segment(true, 3.);
+    let c = iso(&seg[4 + ISO.len()..]).unwrap()[1];
+    assert!((c.apply(0.5, 255) - 4.).abs() < 0.0001);
+    assert!(iso(&[0; 6]).is_none());
+}
+
+#[cfg(windows)]
+pub fn present(path: &std::path::Path, crop: crate::crop::Crop) -> crate::color::Result<()> {
+    unsafe extern "C" {
+        fn ga_hdr(pixels: *const u16, w: u32, h: u32) -> bool;
+    }
+    let (map, curves) = map_for(path, crop)?;
+    let mut photo = crop.apply(crate::crop::oriented(path)?);
+    if photo.width().max(photo.height()) > 4096 {
+        photo = photo.thumbnail(4096, 4096)
+    }
+    let base = photo.into_rgb8();
+    let (w, h) = base.dimensions();
+    let map = image::imageops::resize(&map, w, h, image::imageops::FilterType::Triangle);
+    let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
+    for (p, g) in base.pixels().zip(map.pixels()) {
+        for c in 0..3 {
+            let v = curves[c].apply(crate::color::linear(p[c] as f32 / 255.), g[c]);
+            // scRGB 1.0 corresponds to 80 nit. SDR reference white is 203 nit.
+            pixels.push(half::f16::from_f32((v * 203. / 80.).min(125.)).to_bits())
+        }
+        pixels.push(half::f16::ONE.to_bits())
+    }
+    if !unsafe { ga_hdr(pixels.as_ptr(), w, h) } {
+        return Err("无法启动 scRGB 预览，请确认当前显示器已在 Windows 启用 HDR".into());
+    }
+    Ok(())
+}
+pub fn preview_proof(path: &std::path::Path) -> crate::color::Result<image::RgbaImage> {
+    let mut base = crate::crop::oriented(path)?.into_rgb8();
+    let (map, _) = map_for(path, Default::default())?;
+    proof(&mut base, &map);
+    Ok(image::DynamicImage::ImageRgb8(base).into_rgba8())
+}
+
+#[test]
+fn iso_only_rotated_source() -> crate::color::Result<()> {
+    use image::ImageEncoder;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.jpg");
+    let mut main = vec![];
+    let mut enc = JpegEncoder::new(&mut main);
+    enc.set_exif_metadata(
+        b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec(),
+    )?;
+    enc.encode_image(&RgbImage::from_pixel(48, 24, image::Rgb([128; 3])))?;
+    let mut second = vec![255, 216];
+    second.extend(iso_segment(true, 3.));
+    let map = RgbImage::from_fn(24, 12, |x, _| image::Rgb([if x < 12 { 0 } else { 255 }; 3]));
+    second.extend_from_slice(&jpeg(&map)?[2..]);
+    std::fs::write(&path, combine(main, second)?)?;
+    let (rotated, curves) = map_for(&path, Default::default())?;
+    assert_eq!(rotated.dimensions(), (12, 24));
+    assert!(rotated.get_pixel(6, 2)[0] < 5 && rotated.get_pixel(6, 21)[0] > 250);
+    assert_eq!(curves[0].max, 3.);
+    let output = rebuild(
+        &path,
+        jpeg(&crate::crop::oriented(&path)?.into_rgb8())?,
+        Default::default(),
+    )?;
+    std::fs::write(&path, output)?;
+    let (map, curves) = map_for(&path, Default::default())?;
+    assert_eq!(map.dimensions(), (12, 24));
+    assert!((curves[1].apply(0.25, map.get_pixel(6, 21)[1]) - 2.).abs() < 0.05);
+    Ok(())
+}
+#[test]
+fn adobe_rgb_channels() {
+    let curves=adobe(r#"<hdrgm:GainMapMax><rdf:Seq><rdf:li>1</rdf:li><rdf:li>2</rdf:li><rdf:li>3</rdf:li></rdf:Seq></hdrgm:GainMapMax>"#).unwrap();
+    assert_eq!(curves.map(|c| c.max), [1., 2., 3.]);
+    assert!(adobe("BaseRenditionIsHDR=\"True\"").is_none())
 }

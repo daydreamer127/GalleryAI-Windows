@@ -133,6 +133,7 @@ impl Edit {
         let [mut ev, contrast, saturation, weight, strength, amount] =
             self.values.map(|v| v as f32 / 100.);
         let mut look = self.look;
+        let mut blend = 1.;
         if self.auto {
             let small = im.thumbnail(180, 180).to_rgb8();
             let (mut light, mut warm) = (0., 0.);
@@ -148,8 +149,39 @@ impl Edit {
             .round()
                 / 10.;
             if look == 0 {
-                look = if portrait(&im) {
+                let face = portrait(&im);
+                #[cfg(windows)]
+                let scene = std::env::current_exe().ok().and_then(|exe| {
+                    let model = exe.with_file_name("film").join("mobilenet.onnx");
+                    crate::intelligence::model(&model, "labels", &small)
+                        .ok()?
+                        .split_whitespace()
+                        .next()?
+                        .parse::<usize>()
+                        .ok()
+                });
+                #[cfg(not(windows))]
+                let scene: Option<usize> = None;
+                let face = face || matches!(scene, Some(981..=983));
+                let bias = warm / small.pixels().len() as f32;
+                let clipped = small
+                    .pixels()
+                    .filter(|p| p.0.iter().any(|&v| v > 247))
+                    .count() as f32
+                    / small.pixels().len() as f32;
+                blend = if face {
+                    0.42
+                } else {
+                    (0.25 + bias.abs() / 80.).min(0.85)
+                } * (1. - clipped);
+                look = if face {
                     4
+                } else if matches!(scene, Some(970 | 972..=980 | 984..=990)) {
+                    blend = 0.38 * (1. - clipped);
+                    5
+                } else if matches!(scene, Some(924..=969)) {
+                    blend = 0.32 * (1. - clipped);
+                    1
                 } else if warm > 0. {
                     2
                 } else {
@@ -165,14 +197,22 @@ impl Edit {
         let profile = dcp.map(|p| Profile::read(p, weight)).transpose()?;
         let lut = self.cube.as_deref().map(Grid::cube).transpose()?;
         let gain = ev.exp2();
+        if profile.is_none()
+            && lut.is_none()
+            && blend == 1.
+            && accelerate(&mut pixels, [gain, contrast, saturation, look as f32])
+        {
+            return Ok(DynamicImage::ImageRgb16(pixels));
+        }
         for px in pixels.pixels_mut() {
-            let mut q = tone(
-                sat(
-                    px.0.map(|x| (x as f32 / 65535. * gain - 0.5) * contrast + 0.5),
-                    saturation,
-                ),
-                look,
+            let base = sat(
+                px.0.map(|x| (x as f32 / 65535. * gain - 0.5) * contrast + 0.5),
+                saturation,
             );
+            let mut q = tone(base, look);
+            if blend < 1. {
+                q = std::array::from_fn(|i| base[i] + (q[i] - base[i]) * blend)
+            }
             if let Some(t) = &profile {
                 q = t.apply(q, strength)
             }
@@ -186,7 +226,7 @@ impl Edit {
 }
 pub fn tiff(photo: DynamicImage, wide: bool, native: bool) -> Result<Vec<u8>> {
     let mut im = photo.into_rgb16();
-    if wide && !native {
+    if wide && !native && !accelerate(&mut im, [1., 1., 1., 6.]) {
         for p in im.pixels_mut() {
             p.0 = p3(p.0.map(|x| linear(x as f32 / 65535.)))
                 .map(|v| (encode(v) * 65535.).round() as u16)
@@ -484,4 +524,33 @@ fn portrait(im: &DynamicImage) -> bool {
         im.to_rgb8()
     };
     crate::composition::face(&small).is_some()
+}
+
+fn accelerate(
+    pixels: &mut image::ImageBuffer<image::Rgb<u16>, Vec<u16>>,
+    params: [f32; 4],
+) -> bool {
+    #[cfg(windows)]
+    {
+        unsafe extern "C" {
+            fn ga_compute(input: *const u16, out: *mut u16, count: u32, params: *const f32)
+            -> bool;
+        }
+        if pixels.len() >= 3 * 262144 && pixels.len() / 3 <= u32::MAX as usize {
+            let mut result = vec![0u16; pixels.len()];
+            // ga_compute reads/writes three u16 components per pixel, and never retains buffers.
+            if unsafe {
+                ga_compute(
+                    pixels.as_ptr(),
+                    result.as_mut_ptr(),
+                    (pixels.len() / 3) as u32,
+                    params.as_ptr(),
+                )
+            } {
+                pixels.copy_from_slice(&result);
+                return true;
+            }
+        }
+    }
+    false
 }

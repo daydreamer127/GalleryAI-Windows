@@ -40,12 +40,20 @@ fun main(args: Array<String>) {
                                     if(scores[i]>0.5f){sx+=i%side;sy+=i/side;count++}
                                 }
                                 if(count>size*0.005 && count<size*0.95)
-                                    println("${sx/count/side} ${sy/count/side}")
+                                    {
+                                        // Return coverage cells so framing can penalize cut subjects.
+                                        val mask=ByteArray(80*80)
+                                        for(i in 0 until size) if(scores[i]>0.5f) {
+                                            val k=i/side/4*80+i%side/4
+                                            mask[k]=(mask[k]+1).toByte()
+                                        }
+                                        println("${sx/count/side} ${sy/count/side} ${java.util.Base64.getEncoder().encodeToString(mask)}")
+                                    }
                                 else println("none")
                             }
                             else -> {
                         require(scores.remaining() == 1000)
-                        println((0 until 1000).sortedByDescending { scores[it] }.take(3).joinToString(" "))
+                        println((0 until 1000).sortedByDescending { scores[it] }.take(5).joinToString(" "))
                             }
                         }
                         System.out.flush()

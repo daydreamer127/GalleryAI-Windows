@@ -62,15 +62,21 @@ pub struct Analysis {
     focus: (f32, f32),
     pub model_info: String,
     pub subject: bool,
+    mask: Vec<u8>,
     pub portrait: bool,
     pub choices: Vec<(Crop, u32)>,
 }
 impl Analysis {
     #[cfg(test)]
     pub fn new(proxy: RgbImage) -> Self {
-        Self::with_subject(proxy, None, String::new())
+        Self::with_subject(proxy, None, String::new(), vec![])
     }
-    pub fn with_subject(proxy: RgbImage, subject: Option<(f32, f32)>, model_info: String) -> Self {
+    pub fn with_subject(
+        proxy: RgbImage,
+        subject: Option<(f32, f32)>,
+        model_info: String,
+        mask: Vec<u8>,
+    ) -> Self {
         let face = face(&proxy);
         let (w, h) = proxy.dimensions();
         let image = image::GrayImage::from_fn(w, h, |x, y| {
@@ -101,6 +107,7 @@ impl Analysis {
             image,
             focus,
             model_info,
+            mask,
             subject: subject.is_some(),
             portrait: face.is_some(),
             choices: vec![],
@@ -152,21 +159,38 @@ impl Analysis {
         let placement = (1. - thirds(fx).hypot(thirds(fy)) * 3.).max(0.);
         let mut gray = [0f32; 72 * 72];
         let mut clip = 0.;
+        let mut hist = [0u32; 16];
         for (i, v) in gray.iter_mut().enumerate() {
             let k = i as u32;
             *v = self.image.get_pixel(
                 x + (2 * (k % 72) + 1) * cw / 144,
                 y + (2 * (k / 72) + 1) * ch / 144,
             )[0] as f32;
+            hist[*v as usize / 16] += 1;
             if *v < 8. || *v > 247. {
                 clip += 1.
             }
         }
         let (mut mx, mut my, mut border, mut energy) = (0., 0., 0., 0.);
+        let mut inside = 0.;
+        let mut outside = 0.;
+        let mut count = 0;
+        let mut horizon = [0f32; 72];
         for j in 1..71 {
             for i in 1..71 {
                 let k = j * 72 + i;
                 let g = (gray[k + 1] - gray[k - 1]).abs() + (gray[k + 72] - gray[k - 72]).abs();
+                horizon[j] += (gray[k + 72] - gray[k - 72]).abs().min(40.);
+                if self.mask.len() == 6400 {
+                    let col = (x * 144 + (2 * i as u32 + 1) * cw) * 80 / (144 * w);
+                    let row = (y * 144 + (2 * j as u32 + 1) * ch) * 80 / (144 * h);
+                    if self.mask[(row * 80 + col) as usize] >= 8 {
+                        inside += g;
+                        count += 1;
+                    } else {
+                        outside += g
+                    }
+                }
                 energy += g;
                 mx += g * i as f32;
                 my += g * j as f32;
@@ -183,9 +207,79 @@ impl Analysis {
         let boundary = 1. - border / energy.max(1.);
         let exposure = 1. - clip / 5184.;
         let detail = (energy / (5184. * 35.)).min(1.);
+        // Android CompositionRules: tonal structure, horizon, golden ratio and subject retention.
+        let mut sum = 0;
+        let p01 = hist
+            .iter()
+            .position(|v| {
+                sum += v;
+                sum >= 51
+            })
+            .unwrap();
+        sum = 0;
+        let p99 = hist
+            .iter()
+            .rposition(|v| {
+                sum += v;
+                sum >= 51
+            })
+            .unwrap();
+        let tonal = 0.6 * ((((p99 - p01) as f32 / 15.) - 0.25) / 0.55).clamp(0., 1.)
+            + 0.4 * ((0.55 - *hist.iter().max().unwrap() as f32 / 5184.) / 0.4).clamp(0., 1.);
+        let (row, &peak) = horizon
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        let pos = row as f32 / 72.;
+        let center = (pos - 0.5).abs();
+        let level = if peak < 700. || peak < horizon.iter().sum::<f32>() / 24. {
+            0.5
+        } else if center <= 0.08 {
+            0.1 + center / 0.08 * 0.35
+        } else {
+            0.55 + 0.45 * (1. - thirds(pos) / 0.17).clamp(0., 1.)
+        };
+        let phi = |a: f32| (a - 0.382).abs().min((a - 0.618).abs());
+        let golden = (1. - phi(fx).hypot(phi(fy)) / 0.33375).clamp(0., 1.);
+        let mut lost = 0.;
+        let mut total = 0.;
+        for (i, &m) in self.mask.iter().enumerate() {
+            if m == 0 {
+                continue;
+            }
+            let u = ((i % 80) as f32 + 0.5) * w as f32 / 80. - x as f32;
+            let v = ((i / 80) as f32 + 0.5) * h as f32 / 80. - y as f32;
+            let d = u.min(v).min(cw as f32 - u).min(ch as f32 - v);
+            total += m as f32;
+            if d < 0. {
+                lost += m as f32
+            } else if d < 0.025 * cw.min(ch) as f32 && (cw < w || ch < h) {
+                lost += 0.25 * m as f32
+            }
+        }
+        let inside = inside / count.max(1) as f32;
+        let outside = outside / (4900 - count).max(1) as f32;
+        let isolation = if inside > 0. {
+            ((inside - outside) / inside).clamp(0., 1.)
+        } else if outside > 0. {
+            0.15
+        } else {
+            0.5
+        };
+        let retain = (1. - lost / total.max(1.)).powi(3);
         (100.
             * safe
-            * (placement * 0.23 + balance * 0.23 + boundary * 0.2 + exposure * 0.14 + detail * 0.2))
+            * retain
+            * (placement * 0.15
+                + golden * 0.09
+                + balance * 0.14
+                + isolation * 0.08
+                + boundary * 0.11
+                + exposure * 0.11
+                + detail * 0.12
+                + tonal * 0.12
+                + level * 0.08))
             .round() as u32
     }
 }
@@ -245,4 +339,22 @@ mod tests {
             assert!(c == Crop::default())
         }
     }
+}
+#[test]
+fn subject_edges_are_protected() {
+    let proxy = RgbImage::from_pixel(320, 160, image::Rgb([90; 3]));
+    let mut mask = vec![0; 6400];
+    for row in 30..50 {
+        for col in 4..76 {
+            mask[row * 80 + col] = 16
+        }
+    }
+    let a = Analysis::with_subject(proxy, Some((0.5, 0.5)), String::new(), mask);
+    assert!(
+        a.score(Crop::default())
+            > a.score(Crop {
+                ratio: 1,
+                ..Default::default()
+            })
+    );
 }

@@ -32,3 +32,12 @@ if ($LASTEXITCODE) { throw "ONNX Runtime packaging failed" }
 kotlinc.bat -jvm-target 21 -cp out/film/ort.jar ai/Classifier.kt -d out/film/classifier.jar
 if ($LASTEXITCODE) { throw "AI classification build failed" }
 Copy-Item public/mobilenet.onnx out/film/
+python ai/install_media.py out/media
+if ($LASTEXITCODE) { throw "Media runtime installation failed" }
+Push-Location out/media
+try {
+    " " | .\python.exe -I media.py ocr
+    if ($LASTEXITCODE) { throw "OCR initialization failed" }
+    .\python.exe -I -c "import pillow_heif, PIL._avif, PIL.ImageCms"
+    if ($LASTEXITCODE) { throw "Codec initialization failed" }
+} finally { Pop-Location }
