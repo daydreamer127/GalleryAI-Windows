@@ -13,12 +13,16 @@ mod inspect;
 mod intelligence;
 mod jtl;
 mod library;
+mod local;
 mod metadata;
 mod search_input;
+mod selection;
 mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
+    monitor_path: String,
+    monitor_epoch: u64,
     inspect: inspect::Inspect,
     lib: library::Library,
     preview: Option<std::sync::Arc<RenderImage>>,
@@ -164,6 +168,8 @@ impl Gallery {
             true,
         );
         Self {
+            monitor_path: String::new(),
+            monitor_epoch: 0,
             lib: library::Library::new(cx),
             inspect: Default::default(),
             preview: None,
@@ -221,6 +227,42 @@ impl Gallery {
             busy: false,
         }
     }
+    fn refresh_monitor(&mut self, window: &mut Window, force: bool, cx: &mut Context<Self>) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win) = handle.as_raw() else {
+            return;
+        };
+        unsafe extern "C" {
+            fn ga_profile(hwnd: isize, path: *mut u16) -> bool;
+        }
+        let mut buf = [0u16; 1024];
+        let path = if unsafe { ga_profile(win.hwnd.get(), buf.as_mut_ptr()) } {
+            String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
+        } else {
+            String::new()
+        };
+        if !force && path == self.monitor_path {
+            return;
+        }
+        self.monitor_path = path;
+        self.monitor_epoch += 1;
+        for (_, im, screen) in self.cache.drain(..) {
+            cx.drop_image(im, None);
+            if let Some(im) = screen {
+                cx.drop_image(im, None)
+            }
+        }
+        self.inspect.snapshot = None;
+        self.inspect.original = None;
+        self.inspect.split = false;
+        if let Some(p) = self.requested.clone() {
+            self.request(p, cx)
+        }
+        cx.notify()
+    }
     fn filter(&mut self) {
         let today = chrono::Local::now().date_naive();
         self.visible = self
@@ -228,6 +270,11 @@ impl Gallery {
             .iter()
             .enumerate()
             .filter_map(|(i, p)| {
+                if self.lib.minimum > 0
+                    && self.lib.ratings.get(p).copied().unwrap_or(0) < self.lib.minimum
+                {
+                    return None;
+                }
                 if self.favorites_only && !self.favorites.contains(p) {
                     return None;
                 }
@@ -243,10 +290,13 @@ impl Gallery {
                     .map(|(d, c)| format!("{} {}", metadata::dates(d.date(), today), c))
                     .unwrap_or_default();
                 let text = format!("{} {} {} {}", name(p), tags, ocr, info).to_lowercase();
-                self.query
-                    .split_whitespace()
-                    .all(|word| text.contains(word))
-                    .then_some(i)
+                selection::matches(
+                    &self.query,
+                    &text,
+                    self.lib.ratings.get(p).copied().unwrap_or(0),
+                    self.favorites.contains(p),
+                )
+                .then_some(i)
             })
             .collect();
         self.order()
@@ -328,6 +378,42 @@ impl Gallery {
         self.filter();
         Ok(())
     }
+    fn match_camera(&mut self, manual: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.photos.get(self.index).cloned() else {
+            return;
+        };
+        if !film::raw(&path) || self.profiles.is_empty() {
+            if manual {
+                self.msg = "请打开 RAW 并导入源 DCP".into()
+            }
+            return;
+        }
+        let profiles = self.profiles.clone();
+        let generation = self.generation;
+        let current = self.source;
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { metadata::match_dcp(&path, &profiles) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.generation != generation || s.source != current || s.busy {
+                    return;
+                }
+                if let Some(i) = found {
+                    s.source = i;
+                    s.msg = format!("匹配源 DCP · {}", name(&s.profiles[i - 1]));
+                    if manual {
+                        s.remember()
+                    }
+                } else if manual {
+                    s.msg = "未找到唯一匹配的机身配置，请手动选择源 DCP".into()
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
     fn load(&mut self, cx: &mut Context<Self>) {
         self.lib.confirm = None;
         self.lib.review.clear();
@@ -342,7 +428,12 @@ impl Gallery {
         self.before = false;
         self.preview = None;
         self.inspect.managed = None;
+        self.source = 0;
+        self.target = 0;
         self.restore();
+        if self.source == 0 {
+            self.match_camera(false, cx)
+        }
         if let Ok(row) = self.visible.binary_search(&self.index) {
             self.listed_scroll
                 .scroll_to_item(row, ScrollStrategy::Center);
@@ -385,6 +476,7 @@ impl Gallery {
         }
         self.decoding = true;
         let size = self.edit.size;
+        let epoch = self.monitor_epoch;
         cx.spawn(async move |this, cx| {
             let work = path.clone();
             let res = cx
@@ -393,7 +485,10 @@ impl Gallery {
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.decoding = false;
-                if s.edit.size != size || s.requested.as_ref() != Some(&path) {
+                if s.monitor_epoch != epoch
+                    || s.edit.size != size
+                    || s.requested.as_ref() != Some(&path)
+                {
                     if let Some(next) = s.requested.clone() {
                         s.request(next, cx)
                     }
@@ -604,7 +699,8 @@ impl Gallery {
         let Some(p) = self.photos.get(self.index).cloned() else {
             return;
         };
-        let edit = self.edit.clone();
+        let mut edit = self.edit.clone();
+        edit.subject_model = self.lib.models[1].clone();
         let ordinary = self.ordinary;
         let (e, _, looks) = &self.modes[self.engine];
         let e = e.clone();
@@ -613,6 +709,10 @@ impl Gallery {
         let (src, dst) = (get(self.source), get(self.target));
         let settings = self.settings.clone();
         let crop = self.crop;
+        if hdr && !ordinary && edit.post {
+            self.msg = "导出原生 HDR 前请关闭胶片后调色".into();
+            return;
+        }
         if hdr && !settings.hdr(&e) {
             return;
         }
@@ -624,7 +724,7 @@ impl Gallery {
         } else {
             "tif".into()
         };
-        let wide = edit.p3 && !hdr && format == 0;
+        let wide = edit.p3 && format != 2;
         self.busy = true;
         self.msg = "正在本地显影…".into();
         cx.spawn(async move |this, cx| {
@@ -637,24 +737,38 @@ impl Gallery {
                                 return Ok(fs::read(&p)?);
                             }
                             if copy_only {
-                                return editor::tiff(crop.apply(crop::oriented(&p)?), wide, false);
-                            }
-                            let im = if ordinary {
-                                edit.photo(&p, profile.as_deref(), crop, preview)?
-                            } else {
-                                let bytes = film::render(
-                                    &p, &e, &l, src, dst, crop, &settings, hdr, preview, &edit,
+                                return editor::tiff(
+                                    crop.apply(crop::working(&p, wide)?),
                                     wide,
-                                )?;
-                                if format == 0 {
-                                    return Ok(bytes);
-                                }
-                                image::load_from_memory(&bytes)?
-                            };
-                            if format == 0 {
-                                return editor::tiff(im, wide, false);
+                                    wide,
+                                );
                             }
-                            let jpg = editor::jpeg(&im, &p, edit.exif)?;
+                            if !ordinary {
+                                let bytes = film::render(
+                                    &p,
+                                    &e,
+                                    &l,
+                                    src,
+                                    dst,
+                                    crop,
+                                    &settings,
+                                    hdr,
+                                    preview,
+                                    &edit,
+                                    wide,
+                                    format != 0,
+                                )?;
+                                return if format == 3 {
+                                    hdr::rebuild(&p, bytes, crop)
+                                } else {
+                                    Ok(bytes)
+                                };
+                            }
+                            let im = edit.photo(&p, profile.as_deref(), crop, preview)?;
+                            if format == 0 {
+                                return editor::tiff(im, wide, wide);
+                            }
+                            let jpg = editor::jpeg_profile(im, &p, edit.exif, wide, wide)?;
                             if format == 3 {
                                 return hdr::rebuild(&p, jpg, crop);
                             }
@@ -760,7 +874,7 @@ impl Gallery {
                 if s.busy {
                     return;
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
@@ -835,7 +949,7 @@ impl Gallery {
                                 }
                             }
                             17 => {
-                                s.edit.values = editor::Edit::default().values;
+                                s.edit.region=0;s.edit.local=local::DEFAULT;s.edit.zones=[0;3];s.edit.values = editor::Edit::default().values;
                                 s.edit.auto = false;
                                 s.edit.look = 0;
                                 s.edit.cube = None;
@@ -849,6 +963,20 @@ impl Gallery {
                             }
                             32 => s.fine = !s.fine,
                             19 => s.view.actual(),
+                            74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。原生 HDR 请关闭叠加"}else{"保留原版胶片输出"}.into();}
+                            75=>s.edit.linear_ev=!s.edit.linear_ev,
+                            60=>s.edit.region=(s.edit.region+1)%local::MODES.len(),
+                            61=>{s.edit.local=local::DEFAULT;s.edit.region=0;}
+                            62..=73=>{
+                                let i=(n-62)/2;
+                                let step=if s.fine{1}else{10};
+                                s.edit.local[i]=local::bounds(i,s.edit.local[i]+if n%2==0{-step}else{step});
+                            }
+                            50..=55=>{
+                                let v=&mut s.edit.zones[(n-50)/2];
+                                let step=if s.fine{1}else{10};
+                                *v=(*v+if n%2==0{-step}else{step}).clamp(-100,100);
+                            }
                             20..=31 => {
                                 let i = (n - 20) / 2;
                                 let step = if i != 0 && s.fine { 1 } else { 10 };
@@ -874,6 +1002,7 @@ impl Gallery {
                             s.request(p, cx)
                         }
                     }
+                    940_000_016=>s.match_camera(true,cx),
                     5 => s.source = (s.source + 1) % (s.profiles.len() + 1),
                     6 => s.target = (s.target + 1) % (s.profiles.len() + 1),
                     7 => s.tuning = !s.tuning,
@@ -891,6 +1020,7 @@ impl Gallery {
                             s.msg = format!("保存收藏失败 · {e}");
                         }
                     }
+                    999_999_998 => s.library_action(27,cx),
                     999_999_999 => {
                         s.favorites_only = !s.favorites_only;
                         s.filter()
@@ -900,6 +1030,7 @@ impl Gallery {
                     940_000_001=>s.navigate(true,cx),
                     940_000_002=>s.view.grid=!s.view.grid,
                     940_000_003=>s.view.reset(),
+                    940_000_015 => s.refresh_monitor(window,true,cx),
                     940_000_004 => s.inspect.split=!s.inspect.split,
                     940_000_005 => {
                         s.inspect.snapshot=s.inspect.screen.clone().or_else(||s.cropped.clone()).or_else(||s.preview.clone());
@@ -968,7 +1099,7 @@ impl Gallery {
                         s.load(cx)
                     }
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
                 cx.notify()
             }))
     }
@@ -980,9 +1111,7 @@ impl Render for Gallery {
         let j = e == "jtl";
         let locked = !self.ordinary
             && !j
-            && (self.source == 0 && self.target == 0
-                || (e.starts_with("fuji") && self.source == 0)
-                || (e.starts_with("leica_m") && self.target == 0));
+            && (self.source == 0 || (e.starts_with("leica_m") && self.target == 0));
         let p = self.photos.get(self.index);
         let movie = p.is_some_and(|p| metadata::video(p));
         let section = |title: String| {
@@ -1052,6 +1181,16 @@ impl Render for Gallery {
                     cx,
                 ),
             )
+            .child(self.btn(
+                999_999_998,
+                if self.lib.minimum == 0 {
+                    "全部星级".into()
+                } else {
+                    format!("≥ {} 星", self.lib.minimum)
+                },
+                self.lib.minimum > 0,
+                cx,
+            ))
             .child(
                 uniform_list(
                     "photos",
@@ -1132,6 +1271,17 @@ impl Render for Gallery {
                     .child(button(40, "胶片显影".into(), !self.ordinary, cx)),
             )
             .child(button(
+                74,
+                if self.edit.post {
+                    "胶片后调色 · 开"
+                } else {
+                    "胶片后调色 · 关"
+                }
+                .into(),
+                self.edit.post,
+                cx,
+            ))
+            .child(button(
                 1,
                 if self.output {
                     "返回编辑"
@@ -1163,6 +1313,7 @@ impl Render for Gallery {
                     },
                     a.score(self.crop)
                 )));
+                panel = panel.child(div().text_sm().child(a.report(self.crop)));
                 for (i, (crop, score)) in a.choices.iter().enumerate() {
                     panel = panel.child(self.btn(
                         940_000_010 + i,
@@ -1231,7 +1382,10 @@ impl Render for Gallery {
                     ))
                     .child(button(
                         10,
-                        format!("TIFF · {} + ICC", if a.p3 { "Display P3" } else { "sRGB" }),
+                        format!(
+                            "输出色域 · {} + ICC",
+                            if a.p3 { "Display P3" } else { "sRGB" }
+                        ),
                         a.p3,
                         cx,
                     ))
@@ -1274,6 +1428,17 @@ impl Render for Gallery {
                         self.fine,
                         cx,
                     ))
+                    .child(button(
+                        75,
+                        if a.linear_ev {
+                            "曝光 · 线性 EV"
+                        } else {
+                            "曝光 · 旧版兼容"
+                        }
+                        .into(),
+                        a.linear_ev,
+                        cx,
+                    ))
                     .child(button(2, "自动影调".into(), a.auto, cx))
                     .child(button(
                         3,
@@ -1292,6 +1457,45 @@ impl Render for Gallery {
                         false,
                         cx,
                     ));
+                panel = panel.child(button(
+                    60,
+                    format!("蒙版 · {}", local::MODES[a.region]),
+                    a.region != 0,
+                    cx,
+                ));
+                for (i, title) in local::LABELS.iter().enumerate() {
+                    if i >= 3 && (!(1..=4).contains(&a.region) || (i == 3 && a.region >= 3)) {
+                        continue;
+                    }
+                    let v = if i == 0 {
+                        format!("{:+.2}", a.local[i] as f32 / 100.)
+                    } else {
+                        format!("{}%", a.local[i])
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(62 + i * 2, "−".into(), false, cx))
+                            .child(format!("{title} {v}"))
+                            .child(button(63 + i * 2, "+".into(), false, cx)),
+                    );
+                }
+                panel = panel.child(button(61, "重置局部调整".into(), false, cx));
+                for (i, title) in ["阴影", "中间调", "高光"].iter().enumerate() {
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(50 + i * 2, "−".into(), false, cx))
+                            .child(format!("{title} {:+}%", a.zones[i]))
+                            .child(button(51 + i * 2, "+".into(), false, cx)),
+                    );
+                }
                 for (i, title) in [
                     "曝光 EV",
                     "对比度",
@@ -1352,6 +1556,7 @@ impl Render for Gallery {
         } else {
             if !j {
                 right = right
+                    .child(self.btn(940_000_016, "匹配机身".into(), false, cx))
                     .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
                     .child(self.btn(
                         6,
@@ -1502,6 +1707,17 @@ impl Render for Gallery {
             stage = stage.child("预览不可用")
         }
         let mut tools = div().flex().flex_wrap().gap_1().items_center();
+        if p.is_some() && !movie {
+            let profile = if self.inspect.managed.is_some() {
+                self.monitor_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("ICC")
+            } else {
+                "sRGB 回退"
+            };
+            tools = tools.child(self.btn(940_000_015, format!("刷新 ICC · {profile}"), false, cx))
+        }
         if movie {
             tools = tools
                 .child(self.btn(940_000_000, "上一张".into(), false, cx))
@@ -1762,7 +1978,15 @@ fn main() {
                 ))),
                 ..Default::default()
             },
-            |_, cx| cx.new(Gallery::new),
+            |window, cx| {
+                cx.new(|cx| {
+                    let mut gallery = Gallery::new(cx);
+                    gallery.refresh_monitor(window, false, cx);
+                    cx.observe_window_bounds(window, |s, w, cx| s.refresh_monitor(w, false, cx))
+                        .detach();
+                    gallery
+                })
+            },
         )
         .unwrap();
         cx.activate(true);

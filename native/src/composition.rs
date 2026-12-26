@@ -1,6 +1,9 @@
 use crate::crop::{Crop, RATIOS};
 use image::RgbImage;
 pub fn face(small: &RgbImage) -> Option<(f32, f32)> {
+    faces(small).first().map(|&(x, y, _)| (x, y))
+}
+fn faces(small: &RgbImage) -> Vec<(f32, f32, f32)> {
     const MODEL: &[u8] = include_bytes!("../../public/facefinder");
     let w = small.width() as i32;
     let h = small.height() as i32;
@@ -42,23 +45,46 @@ pub fn face(small: &RgbImage) -> Option<(f32, f32)> {
         }
         size = (size as f32 * 1.14).ceil() as i32;
     }
-    let mut best = None;
-    let mut max = 0.;
+    let mut ranked = vec![];
     for &(x, y, size, _) in hits.iter().take(500) {
         let q = hits
             .iter()
             .filter(|&&(i, j, _, _)| ((x - i) as f32).hypot((y - j) as f32) < size as f32 * 0.28)
             .map(|p| p.3)
             .sum::<f32>();
-        if q > 5. && q * size as f32 > max {
-            max = q * size as f32;
-            best = Some((x as f32 / w as f32, y as f32 / h as f32));
+        if q > 5. {
+            ranked.push((q * size as f32, x as f32, y as f32, size as f32))
         }
     }
-    best
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut result: Vec<(f32, f32, f32)> = vec![];
+    for (_, x, y, size) in ranked {
+        if result
+            .iter()
+            .all(|&(u, v, s)| (x - u * w as f32).hypot(y - v * h as f32) > 0.45 * size.max(s))
+        {
+            result.push((x / w as f32, y / h as f32, size));
+            if result.len() == 12 {
+                break;
+            }
+        }
+    }
+    result
+}
+#[derive(Clone, Copy)]
+struct Metrics {
+    score: u32,
+    lines: f32,
+    depth: f32,
+    harmony: f32,
+    spots: f32,
+    retain: f32,
 }
 pub struct Analysis {
     image: image::GrayImage,
+    hue: image::GrayImage,
+    faces: Vec<(f32, f32, f32)>,
+    last: std::cell::Cell<Option<(Crop, Metrics)>>,
     focus: (f32, f32),
     pub model_info: String,
     pub subject: bool,
@@ -77,7 +103,8 @@ impl Analysis {
         model_info: String,
         mask: Vec<u8>,
     ) -> Self {
-        let face = face(&proxy);
+        let faces = faces(&proxy);
+        let face = group_focus(&faces, proxy.dimensions());
         let (w, h) = proxy.dimensions();
         let image = image::GrayImage::from_fn(w, h, |x, y| {
             let [r, g, b] = proxy.get_pixel(x, y).0.map(f32::from);
@@ -103,7 +130,26 @@ impl Analysis {
                 (0.5, 0.5)
             }
         });
+        let hue = image::GrayImage::from_fn(w, h, |x, y| {
+            let [r, g, b] = proxy.get_pixel(x, y).0.map(f32::from);
+            let max = r.max(g).max(b);
+            let delta = max - r.min(g).min(b);
+            if delta < 18. || max < 32. {
+                return image::Luma([255]);
+            }
+            let sector = if r == max {
+                (g - b) / delta
+            } else if g == max {
+                (b - r) / delta + 2.
+            } else {
+                (r - g) / delta + 4.
+            };
+            image::Luma([((sector.rem_euclid(6.) * 6.) as u8).min(35)])
+        });
         let mut analysis = Self {
+            hue,
+            faces,
+            last: Default::default(),
             image,
             focus,
             model_info,
@@ -115,6 +161,7 @@ impl Analysis {
         let mut ranked = vec![];
         for ratio in 0..RATIOS.len() {
             let mut best = (-100., Crop::default(), 0);
+            let mut seen = std::collections::HashSet::new();
             for zoom in [0, 15, 35] {
                 let mut c = Crop {
                     ratio,
@@ -129,14 +176,49 @@ impl Analysis {
                         (p * 200. / span as f32 - 100.).round().clamp(-100., 100.) as i32
                     }
                 };
-                c.y = offset(
-                    focus.1 * h as f32 - ch as f32 * if analysis.portrait { 0.4 } else { 0.5 },
-                    h - ch,
-                );
-                for dx in [0., -1. / 6., 1. / 6.] {
-                    c.x = offset(focus.0 * w as f32 + cw as f32 * (dx - 0.5), w - cw);
+                for dy in [0., -0.12, 0.12] {
+                    c.y = offset(
+                        focus.1 * h as f32 + dy * ch as f32
+                            - ch as f32 * if analysis.portrait { 0.4 } else { 0.5 },
+                        h - ch,
+                    );
+                    for dx in [0., -1. / 6., 1. / 6.] {
+                        c.x = offset(focus.0 * w as f32 + cw as f32 * (dx - 0.5), w - cw);
+                        if !seen.insert(c.bounds(w, h)) {
+                            continue;
+                        }
+                        let rating = analysis.score(c);
+                        let rank = rating as f32 - 8. * (1. - (cw * ch) as f32 / (w * h) as f32);
+                        if rank > best.0 {
+                            best = (rank, c, rating)
+                        }
+                    }
+                }
+            }
+            // Refine the best framing at two scales without scoring duplicate pixel bounds.
+            for step in [12, 5] {
+                let center = best.1;
+                for (dx, dy, dz) in [
+                    (1, 0, 0),
+                    (-1, 0, 0),
+                    (0, 1, 0),
+                    (0, -1, 0),
+                    (0, 0, 1),
+                    (0, 0, -1),
+                ] {
+                    let c = Crop {
+                        ratio,
+                        x: (center.x + dx * step).clamp(-100, 100),
+                        y: (center.y + dy * step).clamp(-100, 100),
+                        zoom: (center.zoom as i32 + dz * step).clamp(0, 55) as u32,
+                    };
+                    let bounds = c.bounds(w, h);
+                    if !seen.insert(bounds) {
+                        continue;
+                    }
                     let rating = analysis.score(c);
-                    let rank = rating as f32 - 8. * (1. - (cw * ch) as f32 / (w * h) as f32);
+                    let rank =
+                        rating as f32 - 8. * (1. - (bounds.2 * bounds.3) as f32 / (w * h) as f32);
                     if rank > best.0 {
                         best = (rank, c, rating)
                     }
@@ -149,6 +231,26 @@ impl Analysis {
         analysis
     }
     pub fn score(&self, c: Crop) -> u32 {
+        self.metrics(c).score
+    }
+    pub fn report(&self, c: Crop) -> String {
+        let m = self.metrics(c);
+        format!(
+            "引导线 {:.0} · 纵深 {:.0} · 配色 {:.0}\n边缘亮斑 {:.1}% · 人脸 {} · 保护 {:.0}%",
+            m.lines * 100.,
+            m.depth * 100.,
+            m.harmony * 100.,
+            m.spots * 100.,
+            self.faces.len(),
+            m.retain * 100.
+        )
+    }
+    fn metrics(&self, c: Crop) -> Metrics {
+        if let Some((old, m)) = self.last.get() {
+            if old == c {
+                return m;
+            }
+        }
         let (w, h) = self.image.dimensions();
         let (x, y, cw, ch) = c.bounds(w, h);
         let fx = (self.focus.0 * w as f32 - x as f32) / cw as f32;
@@ -160,6 +262,9 @@ impl Analysis {
         let mut gray = [0f32; 72 * 72];
         let mut clip = 0.;
         let mut hist = [0u32; 16];
+        let mut hue = [0u32; 36];
+        let mut bands = [[0f32; 2]; 3];
+        let mut lum = [0u32; 256];
         for (i, v) in gray.iter_mut().enumerate() {
             let k = i as u32;
             *v = self.image.get_pixel(
@@ -167,6 +272,17 @@ impl Analysis {
                 y + (2 * (k / 72) + 1) * ch / 144,
             )[0] as f32;
             hist[*v as usize / 16] += 1;
+            lum[*v as usize] += 1;
+            let band = &mut bands[i / 1728];
+            band[0] += *v;
+            band[1] += *v * *v;
+            let bin = self.hue.get_pixel(
+                x + (2 * (k % 72) + 1) * cw / 144,
+                y + (2 * (k / 72) + 1) * ch / 144,
+            )[0];
+            if bin < 36 {
+                hue[bin as usize] += 1
+            }
             if *v < 8. || *v > 247. {
                 clip += 1.
             }
@@ -175,11 +291,48 @@ impl Analysis {
         let mut inside = 0.;
         let mut outside = 0.;
         let mut count = 0;
+        let mut mass = [0f32; 18];
+        let mut pointed = [0f32; 18];
+        let mut cum = 0;
+        let median = lum
+            .iter()
+            .position(|n| {
+                cum += n;
+                cum >= 2592
+            })
+            .unwrap();
+        let threshold = (median + 50).max(190) as f32;
+        let (mut bright, mut ring) = (0, 0);
         let mut horizon = [0f32; 72];
         for j in 1..71 {
             for i in 1..71 {
                 let k = j * 72 + i;
                 let g = (gray[k + 1] - gray[k - 1]).abs() + (gray[k + 72] - gray[k - 72]).abs();
+                if i.min(j).min(71 - i).min(71 - j) < 9 {
+                    ring += 1;
+                    if gray[k] >= threshold
+                        && (4. * gray[k] - gray[k + 1] - gray[k - 1] - gray[k + 72] - gray[k - 72])
+                            .abs()
+                            < 12.
+                    {
+                        bright += 1
+                    }
+                }
+                let dx = gray[k + 1] - gray[k - 1];
+                let dy = gray[k + 72] - gray[k - 72];
+                let sx = 2. * dx + gray[k + 73] + gray[k - 71] - gray[k + 71] - gray[k - 73];
+                let sy = 2. * dy + gray[k + 73] + gray[k + 71] - gray[k - 71] - gray[k - 73];
+                let e = (sx * sx + sy * sy).sqrt();
+                if e >= 120. && dx * dx + dy * dy > 0. {
+                    let bin = (((dy.atan2(dx).to_degrees() + 90.).rem_euclid(180.) / 10.) as usize)
+                        .min(17);
+                    mass[bin] += e;
+                    if ((fx * 72. - i as f32) * dx + (fy * 72. - j as f32) * dy).abs()
+                        < 15.274 * dx.hypot(dy)
+                    {
+                        pointed[bin] += e
+                    }
+                }
                 horizon[j] += (gray[k + 72] - gray[k - 72]).abs().min(40.);
                 if self.mask.len() == 6400 {
                     let col = (x * 144 + (2 * i as u32 + 1) * cw) * 80 / (144 * w);
@@ -267,20 +420,56 @@ impl Analysis {
         } else {
             0.5
         };
-        let retain = (1. - lost / total.max(1.)).powi(3);
-        (100.
+        let face_safe = self
+            .faces
+            .iter()
+            .map(|&(u, v, size)| {
+                let a = u * w as f32 - x as f32;
+                let b = v * h as f32 - y as f32;
+                (a.min(cw as f32 - a).min(b).min(ch as f32 - b) / (0.55 * size)).clamp(0., 1.)
+            })
+            .fold(1f32, f32::min);
+        let retain = (1. - lost / total.max(1.)).powi(3) * face_safe;
+        let spots = bright as f32 / ring as f32;
+        let peak = (0..18)
+            .max_by(|&i, &j| mass[i].total_cmp(&mass[j]))
+            .unwrap();
+        let family = |a: [f32; 18]| a[peak] + a[(peak + 17) % 18] + a[(peak + 1) % 18];
+        let lines = if family(mass) > 0. && family(mass) >= 0.1 * mass.iter().sum::<f32>() {
+            family(pointed) / family(mass)
+        } else {
+            0.5
+        };
+        let depth = depth(bands);
+        let harmony = harmony(hue);
+        let score = (100.
             * safe
             * retain
-            * (placement * 0.15
-                + golden * 0.09
-                + balance * 0.14
-                + isolation * 0.08
-                + boundary * 0.11
-                + exposure * 0.11
-                + detail * 0.12
-                + tonal * 0.12
-                + level * 0.08))
-            .round() as u32
+            * (1. - 0.35 * spots)
+            * (0.1 * lines
+                + 0.07 * depth
+                + 0.06 * harmony
+                + 0.77
+                    * (placement * 0.15
+                        + golden * 0.09
+                        + balance * 0.14
+                        + isolation * 0.08
+                        + boundary * 0.11
+                        + exposure * 0.11
+                        + detail * 0.12
+                        + tonal * 0.12
+                        + level * 0.08)))
+            .round() as u32;
+        let m = Metrics {
+            score,
+            lines,
+            harmony,
+            depth,
+            spots,
+            retain,
+        };
+        self.last.set(Some((c, m)));
+        m
     }
 }
 
@@ -357,4 +546,84 @@ fn subject_edges_are_protected() {
                 ..Default::default()
             })
     );
+}
+
+// GalleryAI CompositionRules.kt: 36 hue bins and near/middle/far contrast.
+fn harmony(bins: [u32; 36]) -> f32 {
+    let mut order = std::array::from_fn::<_, 36, _>(|i| i);
+    order.sort_by_key(|&i| std::cmp::Reverse(bins[i]));
+    let [a, b, ..] = order;
+    if bins[a] == 0 {
+        return 0.5;
+    }
+    if bins[b] * 2 <= bins[a] {
+        return 0.6;
+    }
+    let diff = a.abs_diff(b);
+    match diff.min(36 - diff) {
+        0..=3 => 0.85,
+        16..=18 => 0.9,
+        10..=14 => 0.8,
+        _ => 0.5,
+    }
+}
+fn depth(bands: [[f32; 2]; 3]) -> f32 {
+    let [far, mid, near] = bands.map(|[sum, sq]| {
+        let mean = sum / 1728.;
+        (mean, (sq / 1728. - mean * mean).max(0.).sqrt())
+    });
+    let max = near.1.max(mid.1).max(far.1);
+    if max < 12. {
+        return 0.5;
+    }
+    let pairs = |a: f32, b: f32, c: f32| ((a > b) as u8 + (b > c) as u8 + (a > c) as u8) as f32;
+    let mono = (pairs(near.1, mid.1, far.1) + pairs(far.0, mid.0, near.0)) / 6.;
+    let gap = (2. * (near.1 - far.1) / (near.1 + far.1 + 0.001)).clamp(0., 1.);
+    0.5 + 0.5 * (0.6 * mono + 0.4 * gap) * (0.5 + 0.5 * ((max - 12.) / 12.).clamp(0., 1.))
+}
+
+#[test]
+fn axes_match_android_thresholds() {
+    let mut bins = [0; 36];
+    bins[0] = 8;
+    bins[18] = 7;
+    assert_eq!(harmony(bins), 0.9);
+    assert_eq!(depth([[0.; 2]; 3]), 0.5);
+    let mut a = Analysis::new(RgbImage::from_pixel(144, 144, image::Rgb([100; 3])));
+    a.faces = vec![(0.08, 0.5, 16.), (0.91, 0.5, 16.)];
+    a.last.set(None);
+    let full = a.metrics(Crop::default());
+    assert_eq!(full.retain, 1.);
+    assert_eq!(full.lines, 0.5);
+    assert_eq!(
+        a.metrics(Crop {
+            zoom: 50,
+            ..Default::default()
+        })
+        .retain,
+        0.
+    );
+}
+
+fn group_focus(faces: &[(f32, f32, f32)], (w, h): (u32, u32)) -> Option<(f32, f32)> {
+    faces.first()?;
+    let center = |axis: usize, span: u32| {
+        let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+        for &(u, v, size) in faces {
+            let x = [u, v][axis];
+            let pad = 0.55 * size / span.max(1) as f32;
+            lo = lo.min(x - pad);
+            hi = hi.max(x + pad);
+        }
+        ((lo + hi) * 0.5).clamp(0., 1.)
+    };
+    Some((center(0, w), center(1, h)))
+}
+#[test]
+fn group_framing_ignores_detection_order() {
+    let mut f = [(0.15, 0.3, 20.), (0.85, 0.4, 20.)];
+    let a = group_focus(&f, (200, 100)).unwrap();
+    f.reverse();
+    assert_eq!(Some(a), group_focus(&f, (200, 100)));
+    assert!((a.0 - 0.5).abs() < 0.001);
 }

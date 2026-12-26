@@ -370,3 +370,25 @@ fn de00([l, a, b]: Rgb, [m, u, v]: Rgb) -> f32 {
 fn sharma_reference() {
     assert!((de00([50., 2.6772, -79.7751], [50., 0., -82.7485]) - 2.0425).abs() < 0.0002)
 }
+
+pub fn icc(wide: bool) -> &'static [u8] {
+    if wide {
+        include_bytes!("../../public/p3.icc")
+    } else {
+        include_bytes!("../../public/srgb.icc")
+    }
+}
+pub fn convert(v: Rgb, from_p3: bool, to_p3: bool) -> Rgb {
+    if from_p3 == to_p3 {
+        return v;
+    }
+    if to_p3 {
+        return p3(v);
+    }
+    let [r, g, b] = v;
+    [
+        1.22494 * r - 0.22494 * g,
+        -0.04206 * r + 1.04206 * g,
+        -0.01964 * r - 0.07865 * g + 1.09829 * b,
+    ]
+}

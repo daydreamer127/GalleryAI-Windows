@@ -71,8 +71,8 @@ private fun develop(input:DataInputStream,output:DataOutputStream,framed:Boolean
  val image=try{session.renderSelected(ctx,engine,look,config,gainSink=sink)}finally{session.close()}
  if(edge) EdgeChroma.apply(image,w,h,level)
  val fp=info.getOrNull(12)==1f
- // Only SDR float clients requesting native gamut receive a trailing gamut byte.
- val native=fp && !wantHdr && info.getOrNull(14)==1f
+ // Float clients requesting native gamut receive a trailing gamut byte.
+ val native=fp && info.getOrNull(14)==1f
  val delta=if(wantHdr)checkNotNull(map) else null
  if(framed) output.writeInt(w*h*(if(fp)12 else 4)+(delta?.size?:0)+(if(native) 1 else 0))
  val pixels=image.pixels

@@ -16,14 +16,65 @@ fn jpeg(rgb: &RgbImage) -> image::ImageResult<Vec<u8>> {
     JpegEncoder::new_with_quality(&mut data, 95).encode_image(rgb)?;
     Ok(data)
 }
+#[cfg(test)]
 pub fn encode(base: &RgbImage, gain: &RgbImage) -> image::ImageResult<Vec<u8>> {
+    encode_space(base.clone(), gain.clone(), false, false)
+}
+pub fn encode_space(
+    mut base: RgbImage,
+    mut gain: RgbImage,
+    native: bool,
+    wide: bool,
+) -> image::ImageResult<Vec<u8>> {
+    use image::ImageEncoder;
+    if native != wide {
+        // Convert both radiances before deriving the new per-channel gain.
+        for (x, y, g) in gain.enumerate_pixels_mut() {
+            let mut sum = [0f32; 3];
+            let mut high = [0f32; 3];
+            let ratio = g.0.map(|v| 5f32.powf(v as f32 / 255.));
+            for j in y * 2..if y + 1 == base.height() / 2 {
+                base.height()
+            } else {
+                y * 2 + 2
+            } {
+                for i in x * 2..if x + 1 == base.width() / 2 {
+                    base.width()
+                } else {
+                    x * 2 + 2
+                } {
+                    let p = base.get_pixel_mut(i, j);
+                    let v = p.0.map(|b| crate::color::linear(b as f32 / 255.));
+                    let low = crate::color::convert(v, native, wide);
+                    let bright = crate::color::convert(
+                        std::array::from_fn(|c| v[c] * ratio[c]),
+                        native,
+                        wide,
+                    );
+                    for c in 0..3 {
+                        sum[c] += low[c].clamp(0., 1.);
+                        high[c] += bright[c].max(0.)
+                    }
+                    p.0 = low.map(|v| (crate::color::encode(v) * 255.).round() as u8);
+                }
+            }
+            g.0 =
+                std::array::from_fn(|c| ((high[c] / sum[c].max(1e-8)).log(5.) * 255.).round() as u8)
+        }
+    }
+    let mut main = vec![];
+    let mut encoder = JpegEncoder::new_with_quality(&mut main, 98);
+    encoder
+        .set_icc_profile(crate::color::icc(wide).to_vec())
+        .map_err(image::ImageError::Unsupported)?;
+    encoder.encode_image(&base)?;
     let mut second = xmp(
         r#"hdrgm:GainMapMin="0" hdrgm:GainMapMax="2.321928095" hdrgm:Gamma="1" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="2.321928095" hdrgm:BaseRenditionIsHDR="False">"#,
     );
     second.extend(iso_segment(true, 2.321928));
     second.splice(0..0, [255, 216]);
-    second.extend_from_slice(&jpeg(gain)?[2..]);
-    combine(jpeg(base)?, second)
+    second.extend_from_slice(&jpeg(&gain)?[2..]);
+    combine(main, second)
 }
 fn combine(main: Vec<u8>, second: Vec<u8>) -> image::ImageResult<Vec<u8>> {
     let size = second.len() as u32;
@@ -185,7 +236,7 @@ fn map_for(
     crop: crate::crop::Crop,
 ) -> crate::color::Result<(RgbImage, [Curve; 3])> {
     use image::ImageDecoder;
-    let mut dec = image::ImageReader::open(path)?.into_decoder()?;
+    let mut dec = crate::crop::decoder(path)?;
     let orientation = dec.orientation()?;
     let data = std::fs::read(path)?;
     for (i, _) in data
@@ -262,6 +313,12 @@ pub fn rebuild(
     crop: crate::crop::Crop,
 ) -> crate::color::Result<Vec<u8>> {
     let (map, curves) = map_for(path, crop)?;
+    use image::ImageDecoder;
+    let wide = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&main))?
+        .icc_profile()?
+        .as_deref()
+        == Some(crate::color::icc(true));
+    let native = display_p3(crate::crop::decoder(path)?.icc_profile()?.as_deref());
     let base = image::load_from_memory(&main)?.into_rgb8();
     let (w, h) = (base.width().div_ceil(2), base.height().div_ceil(2));
     let map = image::imageops::resize(&map, w, h, image::imageops::FilterType::Triangle);
@@ -271,10 +328,21 @@ pub fn rebuild(
         let mut t = [0f32; 3];
         for j in 2 * y..(2 * y + 2).min(base.height()) {
             for i in 2 * x..(2 * x + 2).min(base.width()) {
+                let low = base
+                    .get_pixel(i, j)
+                    .0
+                    .map(|v| crate::color::linear(v as f32 / 255.));
+                let src = crate::color::convert(low, wide, native);
+                let target = crate::color::convert(
+                    std::array::from_fn(|c| {
+                        curves[c].apply(src[c].max(0.), map.get_pixel(x, y)[c])
+                    }),
+                    native,
+                    wide,
+                );
                 for c in 0..3 {
-                    let v = crate::color::linear(base.get_pixel(i, j)[c] as f32 / 255.);
-                    s[c] += v;
-                    t[c] += curves[c].apply(v, map.get_pixel(x, y)[c])
+                    s[c] += low[c];
+                    t[c] += target[c].max(0.)
                 }
             }
         }
@@ -302,7 +370,13 @@ pub fn present(path: &std::path::Path, crop: crate::crop::Crop) -> crate::color:
         fn ga_hdr(pixels: *const u16, w: u32, h: u32) -> bool;
     }
     let (map, curves) = map_for(path, crop)?;
-    let mut photo = crop.apply(crate::crop::oriented(path)?);
+    use image::ImageDecoder;
+    let mut dec = crate::crop::decoder(path)?;
+    let native = display_p3(dec.icc_profile()?.as_deref());
+    let orientation = dec.orientation()?;
+    let mut photo = image::DynamicImage::from_decoder(dec)?;
+    photo.apply_orientation(orientation);
+    let mut photo = crop.apply(photo);
     if photo.width().max(photo.height()) > 4096 {
         photo = photo.thumbnail(4096, 4096)
     }
@@ -311,8 +385,10 @@ pub fn present(path: &std::path::Path, crop: crate::crop::Crop) -> crate::color:
     let map = image::imageops::resize(&map, w, h, image::imageops::FilterType::Triangle);
     let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
     for (p, g) in base.pixels().zip(map.pixels()) {
-        for c in 0..3 {
-            let v = curves[c].apply(crate::color::linear(p[c] as f32 / 255.), g[c]);
+        let radiance = std::array::from_fn(|c| {
+            curves[c].apply(crate::color::linear(p[c] as f32 / 255.), g[c])
+        });
+        for v in crate::color::convert(radiance, native, false) {
             // scRGB 1.0 corresponds to 80 nit. SDR reference white is 203 nit.
             pixels.push(half::f16::from_f32((v * 203. / 80.).min(125.)).to_bits())
         }
@@ -324,10 +400,19 @@ pub fn present(path: &std::path::Path, crop: crate::crop::Crop) -> crate::color:
     Ok(())
 }
 pub fn preview_proof(path: &std::path::Path) -> crate::color::Result<image::RgbaImage> {
-    let mut base = crate::crop::oriented(path)?.into_rgb8();
+    use image::ImageDecoder;
+    let mut dec = crate::crop::decoder(path)?;
+    let native = display_p3(dec.icc_profile()?.as_deref());
+    let mut base = image::DynamicImage::from_decoder(dec)?.into_rgb8();
     let (map, _) = map_for(path, Default::default())?;
     proof(&mut base, &map);
-    Ok(image::DynamicImage::ImageRgb8(base).into_rgba8())
+    let photo = image::DynamicImage::ImageRgb8(base);
+    Ok(if native {
+        crate::crop::to_srgb(photo)
+    } else {
+        photo
+    }
+    .into_rgba8())
 }
 
 #[test]
@@ -366,4 +451,81 @@ fn adobe_rgb_channels() {
     let curves=adobe(r#"<hdrgm:GainMapMax><rdf:Seq><rdf:li>1</rdf:li><rdf:li>2</rdf:li><rdf:li>3</rdf:li></rdf:Seq></hdrgm:GainMapMax>"#).unwrap();
     assert_eq!(curves.map(|c| c.max), [1., 2., 3.]);
     assert!(adobe("BaseRenditionIsHDR=\"True\"").is_none())
+}
+
+#[test]
+fn native_p3_hdr_keeps_profile_and_gain() -> crate::color::Result<()> {
+    use image::ImageDecoder;
+    let tmp = tempfile::tempdir()?;
+    for native in [false, true] {
+        for wide in [false, true] {
+            let base = RgbImage::from_pixel(31, 17, image::Rgb([200, 121, 57]));
+            let gain = RgbImage::from_pixel(15, 8, image::Rgb([110; 3]));
+            let out = encode_space(base, gain, native, wide)?;
+            let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&out))?;
+            assert_eq!(dec.icc_profile()?.as_deref(), Some(crate::color::icc(wide)));
+            let file = tmp.path().join("hdr.jpg");
+            std::fs::write(&file, &out)?;
+            let (g, curves) = map_for(&file, Default::default())?;
+            assert_eq!(g.dimensions(), (15, 8));
+            assert!(
+                (curves[0].apply(0.25, g.get_pixel(7, 4)[0]) - 0.25 * 5f32.powf(110. / 255.)).abs()
+                    < 0.02
+            );
+            let rgb = image::load_from_memory(&out)?.into_rgb8();
+            let expected = crate::color::convert(
+                [200., 121., 57.].map(|v| crate::color::linear(v / 255.)),
+                native,
+                wide,
+            )
+            .map(|v| (crate::color::encode(v) * 255.).round() as u8);
+            for i in 0..3 {
+                assert!(rgb.get_pixel(15, 8)[i].abs_diff(expected[i]) < 4)
+            }
+        }
+    }
+    Ok(())
+}
+
+// Match the actual primaries and tone response, independent of profile name and metadata.
+fn display_p3(profile: Option<&[u8]>) -> bool {
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+    let Some(bytes) = profile else { return false };
+    if bytes == crate::color::icc(true) {
+        return true;
+    }
+    if bytes == crate::color::icc(false) {
+        return false;
+    }
+    let Ok(input) = ColorProfile::new_from_slice(bytes) else {
+        return false;
+    };
+    if input.color_space != moxcms::DataColorSpace::Rgb {
+        return false;
+    }
+    let Ok(t) = input.create_transform_16bit(
+        Layout::Rgb,
+        &ColorProfile::new_display_p3(),
+        Layout::Rgb,
+        TransformOptions::default(),
+    ) else {
+        return false;
+    };
+    let samples = [
+        50000, 15000, 15000, 15000, 50000, 15000, 15000, 15000, 50000, 8192, 8192, 8192, 32768,
+        32768, 32768,
+    ];
+    let mut out = [0u16; 15];
+    t.transform(&samples, &mut out).is_ok()
+        && out.iter().zip(samples).all(|(x, y)| x.abs_diff(y) < 650)
+}
+#[test]
+fn identify_external_icc() {
+    for (p, wide) in [
+        (moxcms::ColorProfile::new_display_p3(), true),
+        (moxcms::ColorProfile::new_srgb(), false),
+    ] {
+        assert_eq!(display_p3(Some(&p.encode().unwrap())), wide)
+    }
+    assert!(!display_p3(Some(b"invalid")));
 }

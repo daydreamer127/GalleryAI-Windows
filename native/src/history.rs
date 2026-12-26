@@ -26,7 +26,7 @@ impl Gallery {
             "path":path,"crop":[c.ratio,c.zoom,c.x,c.y],"ordinary":self.ordinary,
             "engine":mode.0,"look":mode.2[self.look].0,"settings":self.settings.0,
             "source":get(self.source),"target":get(self.target),"profile":get(a.profile),
-            "values":a.values,"tone":a.look,"auto":a.auto,"wb":a.auto_wb,"skin":a.skin,"cube":a.cube
+            "post":a.post,"linear_ev":a.linear_ev,"local":a.local,"region":a.region,"zones":a.zones,"values":a.values,"tone":a.look,"auto":a.auto,"wb":a.auto_wb,"skin":a.skin,"cube":a.cube
         });
         let result = (|| -> std::io::Result<()> {
             let dir = file.parent().unwrap();
@@ -107,6 +107,18 @@ impl Gallery {
         self.target = resolve("target");
         self.edit.profile = resolve("profile");
         let a = &mut self.edit;
+        a.post = data["post"].as_bool().unwrap_or(false);
+        a.linear_ev = data["linear_ev"].as_bool().unwrap_or(false);
+        a.region = data["region"]
+            .as_u64()
+            .filter(|v| *v < crate::local::MODES.len() as u64)
+            .unwrap_or(0) as usize;
+        if let Ok(vals) = serde_json::from_value::<[i32; 6]>(data["local"].clone()) {
+            a.local = std::array::from_fn(|i| crate::local::bounds(i, vals[i]));
+        }
+        a.zones = serde_json::from_value::<[i32; 3]>(data["zones"].clone())
+            .unwrap_or_default()
+            .map(|x| x.clamp(-100, 100));
         if let Ok(vals) = serde_json::from_value::<[i32; 6]>(data["values"].clone()) {
             a.values = std::array::from_fn(|i| {
                 vals[i].clamp(

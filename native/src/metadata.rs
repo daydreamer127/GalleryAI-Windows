@@ -132,3 +132,120 @@ mod file_tests {
         assert!(camera.contains("TEST X100"));
     }
 }
+
+// DNG UniqueCameraModel (50708). Read just the first IFD header and model string.
+fn profile_model(path: &Path) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = BufReader::new(fs::File::open(path).ok()?);
+    let mut h = [0; 8];
+    f.read_exact(&mut h).ok()?;
+    let le = match &h[..2] {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let number = |bytes: &[u8]| {
+        bytes.iter().enumerate().fold(0usize, |v, (i, b)| {
+            v | ((*b as usize) << (8 * if le { i } else { bytes.len() - 1 - i }))
+        })
+    };
+    if !matches!(number(&h[2..4]), 42 | 0x4352) {
+        return None;
+    }
+    f.seek(SeekFrom::Start(number(&h[4..]) as u64)).ok()?;
+    let mut count = [0; 2];
+    f.read_exact(&mut count).ok()?;
+    for _ in 0..number(&count).min(4096) {
+        let mut tag = [0; 12];
+        f.read_exact(&mut tag).ok()?;
+        if number(&tag[..2]) != 50708 || number(&tag[2..4]) != 2 {
+            continue;
+        }
+        let n = number(&tag[4..8]);
+        if !(1..=512).contains(&n) {
+            return None;
+        }
+        let mut buf = vec![0; n];
+        if n <= 4 {
+            buf.copy_from_slice(&tag[8..8 + n])
+        } else {
+            f.seek(SeekFrom::Start(number(&tag[8..]) as u64)).ok()?;
+            f.read_exact(&mut buf).ok()?;
+        }
+        return Some(
+            String::from_utf8(buf)
+                .ok()?
+                .trim_end_matches('\0')
+                .trim()
+                .to_owned(),
+        );
+    }
+    None
+}
+fn normalized(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+fn unique_profile(profiles: &[PathBuf], keys: &[String], lens: &str) -> Option<usize> {
+    let mut matches = vec![];
+    for (i, p) in profiles.iter().enumerate() {
+        let Some(model) = profile_model(p) else {
+            continue;
+        };
+        let model = normalized(&model);
+        if model.len() >= 3 && keys.contains(&model) {
+            matches.push(i)
+        }
+    }
+    if matches.len() > 1 && lens.len() >= 5 {
+        matches.retain(|&i| {
+            profiles[i]
+                .file_stem()
+                .is_some_and(|s| normalized(&s.to_string_lossy()).contains(lens))
+        })
+    }
+    if matches.len() == 1 {
+        Some(matches[0] + 1)
+    } else {
+        None
+    }
+}
+pub fn match_dcp(path: &Path, profiles: &[PathBuf]) -> Option<usize> {
+    let info = exif::Reader::new()
+        .read_from_container(&mut BufReader::new(fs::File::open(path).ok()?))
+        .ok()?;
+    let get = |tag| {
+        info.get_field(tag, exif::In::PRIMARY)
+            .and_then(|f| match &f.value {
+                exif::Value::Ascii(v) => v.first().map(|s| normalized(&String::from_utf8_lossy(s))),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let model = get(exif::Tag::Model);
+    let make = get(exif::Tag::Make);
+    let unique = get(exif::Tag(exif::Context::Tiff, 50708));
+    let mut keys = vec![unique];
+    if !model.is_empty() {
+        keys.push(format!("{make}{model}"));
+        keys.push(model)
+    }
+    unique_profile(profiles, &keys, &get(exif::Tag::LensModel))
+}
+#[test]
+fn dcp_match_refuses_ambiguous_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("X2D.dcp");
+    let mut data = b"IIRC\x08\0\0\0\x01\0".to_vec();
+    data.extend(50708u16.to_le_bytes());
+    data.extend(2u16.to_le_bytes());
+    data.extend(7u32.to_le_bytes());
+    data.extend(22u32.to_le_bytes());
+    data.extend(b"X2D II\0");
+    fs::write(&f, data).unwrap();
+    let keys = [normalized("X2D-II")];
+    assert_eq!(unique_profile(&[f.clone()], &keys, ""), Some(1));
+    assert_eq!(unique_profile(&[f.clone(), f], &keys, ""), None);
+}

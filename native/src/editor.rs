@@ -9,6 +9,12 @@ pub const LOOKS: [&str; 6] = ["原色", "暖阳", "青蓝", "银盐", "柔雾", 
 pub const SIZES: [u32; 4] = [1024, 2048, 4096, 80000000];
 #[derive(Clone)]
 pub struct Edit {
+    pub local: [i32; 6],
+    pub region: usize,
+    pub subject_model: Option<PathBuf>,
+    pub post: bool,
+    pub linear_ev: bool,
+    pub zones: [i32; 3],
     pub values: [i32; 6],
     pub look: usize,
     pub auto: bool,
@@ -24,6 +30,12 @@ pub struct Edit {
 impl Default for Edit {
     fn default() -> Self {
         Self {
+            local: crate::local::DEFAULT,
+            region: 0,
+            subject_model: None,
+            post: false,
+            linear_ev: true,
+            zones: [0; 3],
             values: [0, 100, 100, 100, 100, 100],
             look: 0,
             auto: false,
@@ -102,12 +114,8 @@ impl Edit {
         crop: Crop,
         preview: bool,
     ) -> Result<DynamicImage> {
-        let mut im = if film::raw(path) {
-            let b = film::decoder(
-                &mut &fs::read(path)?[..],
-                &std::env::current_exe()?.with_file_name("film"),
-                if self.auto_wb { "auto" } else { "camera" },
-            )?;
+        let im = if film::raw(path) {
+            let b = film::decode_file(path, if self.auto_wb { "auto" } else { "camera" }, true)?;
             if b.len() < 24 || &b[..4] != b"RAW1" {
                 return Err("RAW 解码失败".into());
             }
@@ -124,12 +132,25 @@ impl Edit {
                         as u16
                 })
                 .collect();
-            DynamicImage::ImageRgb16(
-                image::ImageBuffer::from_raw(w, h, data).ok_or("RAW 长度异常")?,
-            )
+            crate::crop::manage(
+                DynamicImage::ImageRgb16(
+                    image::ImageBuffer::from_raw(w, h, data).ok_or("RAW 长度异常")?,
+                ),
+                None,
+                self.p3,
+            )?
         } else {
-            crate::crop::oriented(path)?
+            crate::crop::working(path, self.p3)?
         };
+        self.grade(im, dcp, crop, preview)
+    }
+    pub fn grade(
+        &self,
+        mut im: DynamicImage,
+        dcp: Option<&Path>,
+        crop: Crop,
+        preview: bool,
+    ) -> Result<DynamicImage> {
         let [mut ev, contrast, saturation, weight, strength, amount] =
             self.values.map(|v| v as f32 / 100.);
         let mut look = self.look;
@@ -197,21 +218,75 @@ impl Edit {
         let profile = dcp.map(|p| Profile::read(p, weight)).transpose()?;
         let lut = self.cube.as_deref().map(Grid::cube).transpose()?;
         let gain = ev.exp2();
-        if profile.is_none()
+        let active = self.local[..3] != [0; 3];
+        let mut mask = Vec::<u8>::new();
+        if active && self.region >= 5 {
+            #[cfg(windows)]
+            {
+                use base64::Engine;
+                let path = self
+                    .subject_model
+                    .as_deref()
+                    .ok_or("请先在智能索引中导入 U²-Net 主体模型")?;
+                let proxy = DynamicImage::ImageRgb16(image::imageops::thumbnail(&pixels, 320, 320))
+                    .into_rgb8();
+                let result = crate::intelligence::model(path, "subject", &proxy)?;
+                mask = base64::engine::general_purpose::STANDARD
+                    .decode(result.split_whitespace().nth(2).ok_or("未检测到主体")?)?;
+            }
+            if mask.len() != 6400 {
+                return Err("主体蒙版无效".into());
+            }
+        }
+        if (!self.linear_ev || gain == 1.)
+            && !active
+            && self.zones == [0; 3]
+            && profile.is_none()
             && lut.is_none()
             && blend == 1.
             && accelerate(&mut pixels, [gain, contrast, saturation, look as f32])
         {
             return Ok(DynamicImage::ImageRgb16(pixels));
         }
-        for px in pixels.pixels_mut() {
+        let (w, h) = pixels.dimensions();
+        for (x, y, px) in pixels.enumerate_pixels_mut() {
+            let mut input = px.0.map(|x| x as f32 / 65535.);
+            if active {
+                let weight = crate::local::weight(
+                    self.region,
+                    self.local,
+                    (x as f32 + 0.5) / w as f32,
+                    (y as f32 + 0.5) / h as f32,
+                    &mask,
+                );
+                input = crate::local::grade(input, self.local, weight, self.p3);
+            }
+            if self.zones != [0; 3] {
+                input = zone_grade(input, self.zones, self.p3);
+            }
             let base = sat(
-                px.0.map(|x| (x as f32 / 65535. * gain - 0.5) * contrast + 0.5),
+                input.map(|x| {
+                    let v = if self.linear_ev && gain != 1. {
+                        encode(linear(x) * gain)
+                    } else {
+                        x * gain
+                    };
+                    (v - 0.5) * contrast + 0.5
+                }),
                 saturation,
             );
             let mut q = tone(base, look);
             if blend < 1. {
                 q = std::array::from_fn(|i| base[i] + (q[i] - base[i]) * blend)
+            }
+            // Legacy looks expect bounded sRGB. Carry out-of-gamut residuals around them.
+            let bridge = self.p3 && (profile.is_some() || lut.is_some());
+            let mut residual = [0.; 3];
+            if bridge {
+                let rgb = convert(q.map(linear), true, false);
+                let bounded = rgb.map(|x| x.clamp(0., 1.));
+                residual = std::array::from_fn(|i| rgb[i] - bounded[i]);
+                q = bounded.map(encode);
             }
             if let Some(t) = &profile {
                 q = t.apply(q, strength)
@@ -219,12 +294,19 @@ impl Edit {
             if let Some(t) = &lut {
                 q = t.grade(q, amount, self.skin)
             }
+            if bridge {
+                q = p3(std::array::from_fn(|i| linear(q[i]) + residual[i])).map(encode);
+            }
             px.0 = q.map(|x| (x * 65535.).round() as u16)
         }
         Ok(DynamicImage::ImageRgb16(pixels))
     }
 }
-pub fn tiff(photo: DynamicImage, wide: bool, native: bool) -> Result<Vec<u8>> {
+fn output_pixels(
+    photo: DynamicImage,
+    wide: bool,
+    native: bool,
+) -> image::ImageBuffer<image::Rgb<u16>, Vec<u16>> {
     let mut im = photo.into_rgb16();
     if wide && !native && !accelerate(&mut im, [1., 1., 1., 6.]) {
         for p in im.pixels_mut() {
@@ -232,6 +314,10 @@ pub fn tiff(photo: DynamicImage, wide: bool, native: bool) -> Result<Vec<u8>> {
                 .map(|v| (encode(v) * 65535.).round() as u16)
         }
     }
+    im
+}
+pub fn tiff(photo: DynamicImage, wide: bool, native: bool) -> Result<Vec<u8>> {
+    let im = output_pixels(photo, wide, native);
     let mut out = Cursor::new(Vec::new());
     let icc: &[u8] = if wide {
         include_bytes!("../../public/p3.icc")
@@ -314,10 +400,25 @@ fn fix_exif(b: &mut [u8], w: u32, h: u32) -> Result<()> {
     }
     Ok(())
 }
-pub fn jpeg(im: &DynamicImage, source: &Path, exif: bool) -> Result<Vec<u8>> {
+#[cfg(test)]
+fn jpeg(im: &DynamicImage, source: &Path, exif: bool) -> Result<Vec<u8>> {
+    jpeg_profile(im.clone(), source, exif, false, false)
+}
+pub fn jpeg_profile(
+    im: DynamicImage,
+    source: &Path,
+    exif: bool,
+    wide: bool,
+    native: bool,
+) -> Result<Vec<u8>> {
+    let im = if wide && !native {
+        DynamicImage::ImageRgb16(output_pixels(im, true, false))
+    } else {
+        im
+    };
     let mut buf = vec![];
     let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 98);
-    enc.set_icc_profile(include_bytes!("../../public/srgb.icc").to_vec())?;
+    enc.set_icc_profile(crate::color::icc(wide).to_vec())?;
     if exif && matches!(film::ext(source).as_str(), "jpg" | "jpeg") {
         let mut decoder = image::ImageReader::open(source)?.into_decoder()?;
         if let Some(mut b) = decoder.exif_metadata()? {
@@ -553,4 +654,180 @@ fn accelerate(
         }
     }
     false
+}
+
+#[test]
+fn p3_jpeg_matches_tiff() -> Result<()> {
+    let photo = DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+        32,
+        32,
+        image::Rgb([211, 45, 80]),
+    ));
+    let data = jpeg_profile(photo.clone(), Path::new("test.png"), false, true, false)?;
+    let expected = image::load_from_memory(&tiff(photo, true, false)?)?.into_rgb8();
+    let mut dec = image::codecs::jpeg::JpegDecoder::new(Cursor::new(data))?;
+    assert_eq!(dec.icc_profile()?.as_deref(), Some(icc(true)));
+    let actual = DynamicImage::from_decoder(dec)?.into_rgb8();
+    for i in 0..3 {
+        assert!(actual.get_pixel(0, 0)[i].abs_diff(expected.get_pixel(0, 0)[i]) < 4)
+    }
+    Ok(())
+}
+
+fn zone_grade(input: [f32; 3], zones: [i32; 3], wide: bool) -> [f32; 3] {
+    let rgb = input.map(linear);
+    let weights = if wide {
+        [0.229, 0.692, 0.079]
+    } else {
+        [0.2126, 0.7152, 0.0722]
+    };
+    let y = encode(rgb.iter().zip(weights).map(|(x, k)| x * k).sum()).clamp(0., 1.);
+    let [lo, mid, hi] = zones.map(|v| v as f32 * 0.01);
+    let ev = lo * (1. - y).powi(2) + mid * 4. * y * (1. - y) + hi * y * y;
+    let scale = ev.exp2();
+    rgb.map(|x| encode(x * scale))
+}
+#[test]
+fn zones_select_luminance() {
+    assert!(zone_grade([0.15; 3], [100, 0, 0], true)[0] > 0.18);
+    assert!(zone_grade([0.9; 3], [0, 0, -100], false)[0] < 0.8);
+}
+#[test]
+fn native_p3_edit_roundtrip() -> Result<()> {
+    let d = tempfile::tempdir()?;
+    let p = d.path().join("wide.tif");
+    let im = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
+        4,
+        4,
+        image::Rgb([62000, 8000, 2000]),
+    ));
+    fs::write(&p, tiff(im, true, true)?)?;
+    let e = Edit {
+        p3: true,
+        ..Default::default()
+    };
+    for preview in [false, true] {
+        assert_eq!(
+            e.photo(&p, None, Default::default(), preview)?
+                .to_rgb16()
+                .get_pixel(0, 0)
+                .0,
+            [62000, 8000, 2000]
+        );
+    }
+    Ok(())
+}
+
+pub fn export_copy(
+    p: &std::path::Path,
+    edit: &Edit,
+    profile: Option<&std::path::Path>,
+    as_tiff: bool,
+) -> Result<()> {
+    use std::io::Write;
+    let im = edit.photo(p, profile, Default::default(), false)?;
+    let data = if as_tiff {
+        tiff(im, edit.p3, edit.p3)?
+    } else {
+        jpeg_profile(im, p, edit.exif, edit.p3, edit.p3)?
+    };
+    let mut f = tempfile::NamedTempFile::new_in(p.parent().ok_or("无源目录")?)?;
+    f.write_all(&data)?;
+    let stem = p.file_stem().ok_or("无文件名")?.to_string_lossy();
+    let ext = if as_tiff { "tif" } else { "jpg" };
+    for n in 1..10000 {
+        let out = p.with_file_name(format!("{stem}-batch-{n}.{ext}"));
+        match f.persist_noclobber(out) {
+            Ok(_) => return Ok(()),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => f = e.file,
+            Err(e) => return Err(e.error.into()),
+        }
+    }
+    Err("没有可用文件名".into())
+}
+
+#[test]
+fn batch_never_overwrites_and_grades_center() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let p = dir.path().join("photo.png");
+    image::RgbImage::from_pixel(33, 33, image::Rgb([100; 3])).save(&p)?;
+    let mut edit = Edit::default();
+    edit.region = 1;
+    edit.local[0] = 100;
+    let existing = dir.path().join("photo-batch-1.tif");
+    fs::write(&existing, b"keep")?;
+    export_copy(&p, &edit, None, true)?;
+    export_copy(&p, &edit, None, false)?;
+    assert_eq!(fs::read(existing)?, b"keep");
+    for name in ["photo-batch-2.tif", "photo-batch-1.jpg"] {
+        let im = image::open(dir.path().join(name))?.into_rgb8();
+        assert!(im.get_pixel(16, 16)[0] > 130);
+        assert!(im.get_pixel(0, 0)[0].abs_diff(100) < 3);
+    }
+    assert_eq!(image::open(p)?.into_rgb8().get_pixel(16, 16)[0], 100);
+    Ok(())
+}
+
+#[test]
+fn exposure_pipeline_versions() -> Result<()> {
+    let mut edit = Edit::default();
+    edit.values[0] = 100;
+    for legacy in [false, true] {
+        edit.linear_ev = !legacy;
+        let im =
+            DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(2, 2, image::Rgb([20000; 3])));
+        let value = edit
+            .grade(im, None, Default::default(), false)?
+            .into_rgb16()
+            .get_pixel(0, 0)[0];
+        if legacy {
+            assert_eq!(value, 40000)
+        } else {
+            assert!((linear(value as f32 / 65535.) - 2. * linear(20000. / 65535.)).abs() < 0.0001)
+        }
+    }
+    Ok(())
+}
+
+impl Edit {
+    pub fn after_film(
+        &self,
+        photo: DynamicImage,
+        native: bool,
+        wide: bool,
+    ) -> Result<(DynamicImage, bool)> {
+        if !self.post {
+            return Ok((photo, native));
+        }
+        let input = crate::crop::manage(photo, Some(icc(native)), wide)?;
+        Ok((self.grade(input, None, Default::default(), false)?, wide))
+    }
+}
+#[test]
+fn film_post_is_optional_and_converts_once() -> Result<()> {
+    let mut e = Edit::default();
+    e.values[0] = 100;
+    let photo = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
+        4,
+        4,
+        image::Rgb([20000, 9000, 4000]),
+    ));
+    let (original, native) = e.after_film(photo.clone(), false, true)?;
+    assert!(!native);
+    assert_eq!(original.to_rgb16(), photo.to_rgb16());
+    e.post = true;
+    e.p3 = true;
+    let (adjusted, native) = e.after_film(photo.clone(), false, true)?;
+    assert!(native);
+    let expected = p3([20000., 9000., 4000.].map(|v| linear(v / 65535.) * 2.));
+    for (v, x) in adjusted
+        .into_rgb16()
+        .get_pixel(0, 0)
+        .0
+        .into_iter()
+        .zip(expected)
+    {
+        assert!((v as f32 - encode(x) * 65535.).abs() < 3.);
+    }
+    Ok(())
 }

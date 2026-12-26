@@ -81,10 +81,21 @@ extern "C" bool ga_compute(const unsigned short* in,unsigned short* out,unsigned
     }
     return true;
 }
+static void* volatile galleryWindow=nullptr;
 static MONITORINFOEXW monitor(){
     MONITORINFOEXW info={};info.cbSize=sizeof(info);
-    GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(),MONITOR_DEFAULTTOPRIMARY),&info);
+    GetMonitorInfoW(MonitorFromWindow((HWND)InterlockedCompareExchangePointer(&galleryWindow,nullptr,nullptr),MONITOR_DEFAULTTOPRIMARY),&info);
     return info;
+}
+extern "C" bool ga_profile(HWND window,WCHAR* path){
+    InterlockedExchangePointer(&galleryWindow,window);
+    auto info=monitor();
+    HDC dc=CreateDCW(L"DISPLAY",info.szDevice,nullptr,nullptr);
+    if(!dc)return false;
+    DWORD size=1024;
+    BOOL ok=GetICMProfileW(dc,&size,path);
+    DeleteDC(dc);
+    return !!ok;
 }
 extern "C" bool ga_icc(const BYTE* profile,DWORD length,BYTE* src,BYTE* dst,DWORD w,DWORD h){
     auto info=monitor();

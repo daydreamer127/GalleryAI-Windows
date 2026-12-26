@@ -54,6 +54,9 @@ impl Crop {
     }
 }
 pub fn oriented(path: &std::path::Path) -> image::ImageResult<DynamicImage> {
+    working(path, false)
+}
+pub fn working(path: &std::path::Path, wide: bool) -> image::ImageResult<DynamicImage> {
     if matches!(crate::film::ext(path).as_str(), "heic" | "heif" | "avif") {
         let dir = std::env::current_exe()?.with_file_name("media");
         let mut cmd = std::process::Command::new(dir.join("python.exe"));
@@ -70,18 +73,63 @@ pub fn oriented(path: &std::path::Path) -> image::ImageResult<DynamicImage> {
         if !out.status.success() {
             return Err(std::io::Error::other("HEIF / AVIF 解码失败").into());
         }
-        return image::load_from_memory(&out.stdout);
+        return manage(image::load_from_memory(&out.stdout)?, None, wide);
     }
     use image::ImageDecoder;
-    let mut decoder = image::ImageReader::open(path)?
-        .with_guessed_format()?
-        .into_decoder()?;
+    let mut decoder = decoder(path)?;
+    let profile = decoder.icc_profile()?;
     let orientation = decoder.orientation()?;
-    let p3 =
-        decoder.icc_profile()?.as_deref() == Some(include_bytes!("../../public/p3.icc").as_slice());
     let mut photo = DynamicImage::from_decoder(decoder)?;
     photo.apply_orientation(orientation);
-    Ok(if p3 { to_srgb(photo) } else { photo })
+    manage(photo, profile.as_deref(), wide)
+}
+pub fn manage(
+    photo: DynamicImage,
+    profile: Option<&[u8]>,
+    wide: bool,
+) -> image::ImageResult<DynamicImage> {
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+    let source = profile.unwrap_or(crate::color::icc(false));
+    if source == crate::color::icc(wide) {
+        return Ok(photo);
+    }
+    if source == crate::color::icc(!wide) {
+        if !wide {
+            return Ok(to_srgb(photo));
+        }
+        let mut rgb = photo.into_rgb16();
+        for px in rgb.pixels_mut() {
+            px.0 = crate::color::p3(px.0.map(|x| crate::color::linear(x as f32 / 65535.)))
+                .map(|v| (crate::color::encode(v) * 65535.).round() as u16);
+        }
+        return Ok(DynamicImage::ImageRgb16(rgb));
+    }
+    let fail = |e: moxcms::CmsError| std::io::Error::other(format!("ICC 转换失败 · {e:?}"));
+    let input = ColorProfile::new_from_slice(source).map_err(fail)?;
+    if input.color_space != moxcms::DataColorSpace::Rgb {
+        return manage(photo, None, wide);
+    }
+    let target = if wide {
+        ColorProfile::new_display_p3()
+    } else {
+        ColorProfile::new_srgb()
+    };
+    let tr = input
+        .create_transform_16bit(
+            Layout::Rgb,
+            &target,
+            Layout::Rgb,
+            TransformOptions::default(),
+        )
+        .map_err(fail)?;
+    let mut rgb = photo.into_rgb16();
+    let mut buf = vec![0u16; 12288];
+    for block in rgb.as_mut().chunks_mut(buf.len()) {
+        let dst = &mut buf[..block.len()];
+        tr.transform(block, dst).map_err(fail)?;
+        block.copy_from_slice(dst);
+    }
+    Ok(DynamicImage::ImageRgb16(rgb))
 }
 pub fn to_srgb(small: DynamicImage) -> DynamicImage {
     let mut pixels = small.into_rgb16();
@@ -95,4 +143,32 @@ pub fn to_srgb(small: DynamicImage) -> DynamicImage {
         .map(|v| (crate::color::encode(v) * 65535.).round() as u16)
     }
     DynamicImage::ImageRgb16(pixels)
+}
+
+#[test]
+fn external_display_p3_profile() {
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let photo = DynamicImage::ImageRgb16(image::ImageBuffer::from_pixel(
+        1,
+        1,
+        image::Rgb([60000, 10000, 4000]),
+    ));
+    let wide = manage(photo.clone(), Some(&profile), true)
+        .unwrap()
+        .into_rgb16();
+    let narrow = manage(photo, Some(&profile), false).unwrap().into_rgb16();
+    assert!(wide.get_pixel(0, 0)[1].abs_diff(10000) < 300);
+    assert!(narrow.get_pixel(0, 0)[1] < 5000);
+}
+
+// Read profiles through concrete codecs. Generic ImageReader can return no ICC for tagged TIFF.
+pub fn decoder(path: &std::path::Path) -> image::ImageResult<Box<dyn image::ImageDecoder>> {
+    use image::{ImageFormat, codecs};
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    Ok(match reader.format() {
+        Some(ImageFormat::Tiff) => Box::new(codecs::tiff::TiffDecoder::new(reader.into_inner())?),
+        Some(ImageFormat::Jpeg) => Box::new(codecs::jpeg::JpegDecoder::new(reader.into_inner())?),
+        Some(ImageFormat::Png) => Box::new(codecs::png::PngDecoder::new(reader.into_inner())?),
+        _ => Box::new(reader.into_decoder()?),
+    })
 }

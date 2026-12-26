@@ -25,9 +25,12 @@ fn read(name: &str) -> Value {
         .unwrap_or_default()
 }
 pub struct Library {
+    pub ratings: HashMap<PathBuf, u8>,
+    pub minimum: u8,
     pub grid: bool,
     pub ai: bool,
     cols: usize,
+    scores: HashMap<PathBuf, u8>,
     sort: usize,
     select: bool,
     selected: BTreeSet<usize>,
@@ -48,9 +51,12 @@ pub struct Library {
 impl Library {
     pub fn new(cx: &mut App) -> Self {
         Self {
+            ratings: serde_json::from_value(read("ratings.json")).unwrap_or_default(),
+            minimum: 0,
             grid: false,
             ai: false,
             cols: 4,
+            scores: Default::default(),
             sort: 0,
             select: false,
             selected: Default::default(),
@@ -124,6 +130,7 @@ impl Gallery {
                 }
                 s.lib.epoch += 1;
                 s.lib.pending.clear();
+                s.lib.scores.clear();
                 s.lib.selected.clear();
                 s.lib.select = false;
                 for (p, stamp) in list.iter().zip(stamps) {
@@ -168,10 +175,16 @@ impl Gallery {
         let paths = &self.photos;
         let meta = &self.lib.meta;
         let mode = self.lib.sort;
+        let scores = &self.lib.scores;
         self.visible.sort_by_cached_key(|i| {
             let p = &paths[*i];
             let date = meta.get(p).map(|m| m.0);
             (
+                if mode == 3 {
+                    std::cmp::Reverse(scores.get(p).copied())
+                } else {
+                    std::cmp::Reverse(None)
+                },
                 if mode == 0 {
                     Some(std::cmp::Reverse(date))
                 } else {
@@ -223,6 +236,7 @@ impl Gallery {
             return Ok(());
         };
         for n in [
+            "ratings.json",
             "favorites.json",
             "folder.json",
             "mobilenet-v2.json",
@@ -248,6 +262,9 @@ impl Gallery {
                 }
             }
         }
+        self.lib.scores.clear();
+        self.lib.ratings.clear();
+        self.lib.minimum = 0;
         self.favorites.clear();
         self.tags.clear();
         self.lib.ocr.clear();
@@ -381,7 +398,7 @@ impl Gallery {
                 }
             }
             3 => {
-                self.lib.sort = (self.lib.sort + 1) % 3;
+                self.lib.sort = (self.lib.sort + 1) % 4;
                 self.order()
             }
             4 => {
@@ -458,6 +475,35 @@ impl Gallery {
                 self.analyzing = false;
                 self.analyze_crop(cx)
             }
+            28..=30 => self.batch_photos(n, cx),
+            27 => {
+                self.lib.minimum = (self.lib.minimum + 1) % 6;
+                self.filter();
+            }
+            21..=26 => {
+                if self.lib.selected.is_empty() {
+                    self.msg = "请先选择照片".into();
+                    return;
+                }
+                let mut ratings = self.lib.ratings.clone();
+                for i in &self.lib.selected {
+                    if let Some(p) = self.photos.get(*i) {
+                        if n == 21 {
+                            ratings.remove(p);
+                        } else {
+                            ratings.insert(p.clone(), (n - 21) as u8);
+                        }
+                    }
+                }
+                match store("ratings.json", &json!(ratings)) {
+                    Ok(()) => {
+                        self.msg = format!("已更新 {} 项星级", self.lib.selected.len());
+                        self.lib.ratings = ratings;
+                        self.filter()
+                    }
+                    Err(e) => self.msg = format!("星级保存失败 · {e}"),
+                }
+            }
             100.. => {
                 let i = n - 100;
                 if i >= self.photos.len() {
@@ -483,11 +529,21 @@ impl Gallery {
             .flex()
             .flex_wrap()
             .gap_1()
+            .child(self.btn(
+                950000027,
+                if self.lib.minimum == 0 {
+                    "全部星级".into()
+                } else {
+                    format!("≥ {} 星", self.lib.minimum)
+                },
+                self.lib.minimum > 0,
+                cx,
+            ))
             .child(self.btn(950000001, "重新扫描".into(), false, cx))
             .child(self.btn(950000002, format!("每行 {cols} 张"), false, cx))
             .child(self.btn(
                 950000003,
-                ["最近优先", "最早优先", "文件名"][self.lib.sort].into(),
+                ["最近优先", "最早优先", "文件名", "评分优先"][self.lib.sort].into(),
                 false,
                 cx,
             ))
@@ -501,7 +557,43 @@ impl Gallery {
                 self.lib.select,
                 cx,
             ));
+        if self.indexing {
+            tools = tools.child(self.btn(950000011, "停止处理".into(), true, cx));
+        } else {
+            tools = tools.child(self.btn(
+                950000028,
+                if self.lib.models[0].is_some() {
+                    "智能评分".into()
+                } else {
+                    "细节评分".into()
+                },
+                false,
+                cx,
+            ));
+            if self.lib.select && !self.lib.selected.is_empty() {
+                for (i, format) in ["JPEG", "TIFF"].iter().enumerate() {
+                    tools = tools.child(self.btn(
+                        950000029 + i,
+                        format!("套用当前普通调色 · {format}"),
+                        false,
+                        cx,
+                    ));
+                }
+            }
+        }
         if self.lib.select {
+            for star in 0..=5 {
+                tools = tools.child(self.btn(
+                    950000021 + star,
+                    if star == 0 {
+                        "清星".into()
+                    } else {
+                        format!("{star} 星")
+                    },
+                    false,
+                    cx,
+                ));
+            }
             for (i, label) in ["全选", "加入收藏", "取消收藏"].iter().enumerate() {
                 tools = tools.child(self.btn(950000005 + i, label.to_string(), false, cx))
             }
@@ -574,18 +666,30 @@ impl Gallery {
                                         "…"
                                     }),
                                 });
-                                line = line.child(cell.child(div().text_sm().truncate().child(
-                                    format!(
-                                        "{}{}{}",
-                                        if selected { "✓ " } else { "" },
-                                        if s.favorites.contains(&s.photos[i]) {
-                                            "★ "
-                                        } else {
-                                            ""
-                                        },
-                                        name(&s.photos[i])
+                                line = line.child(
+                                    cell.child(
+                                        div().text_sm().truncate().child(format!(
+                                            "{}{}{}{}{}",
+                                            s.lib
+                                                .scores
+                                                .get(&s.photos[i])
+                                                .map(|v| format!("{v}分 "))
+                                                .unwrap_or_default(),
+                                            s.lib
+                                                .ratings
+                                                .get(&s.photos[i])
+                                                .map(|n| format!("{n}星 "))
+                                                .unwrap_or_default(),
+                                            if selected { "✓ " } else { "" },
+                                            if s.favorites.contains(&s.photos[i]) {
+                                                "★ "
+                                            } else {
+                                                ""
+                                            },
+                                            name(&s.photos[i])
+                                        )),
                                     ),
-                                )))
+                                )
                             }
                             line
                         })
@@ -689,7 +793,7 @@ impl Gallery {
             .child(div().py_3().child("图库记录"));
         if !self.indexing {
             if self.lib.clear {
-                d = d.child("清除收藏、AI 和 OCR 索引、编辑记录及目录历史。原片不受影响。")
+                d = d.child("清除星级、收藏、AI 和 OCR 索引、编辑记录及目录历史。原片不受影响。")
             }
             d = d.child(
                 self.btn(
@@ -706,5 +810,149 @@ impl Gallery {
             )
         }
         d
+    }
+}
+
+impl Gallery {
+    fn batch_photos(&mut self, mode: usize, cx: &mut Context<Self>) {
+        if self.indexing {
+            return;
+        }
+        let paths: Vec<_> = self
+            .visible
+            .iter()
+            .filter(|i| {
+                (mode == 28 && self.lib.selected.is_empty()) || self.lib.selected.contains(*i)
+            })
+            .map(|i| self.photos[*i].clone())
+            .filter(|p| !metadata::video(p))
+            .collect();
+        if paths.is_empty() {
+            self.msg = "请先选择照片".into();
+            return;
+        }
+        let mut edit = self.edit.clone();
+        edit.subject_model = self.lib.models[1].clone();
+        let profile = self.profiles.get(edit.profile.wrapping_sub(1)).cloned();
+        let nima = self.lib.models[0].clone();
+        self.indexing = true;
+        self.lib.stop = Default::default();
+        let stop = self.lib.stop.clone();
+        let total = paths.len();
+        self.msg = format!("正在处理 {total} 张照片");
+        cx.spawn(async move |this, cx| {
+            let mut done = 0;
+            let mut failed = 0;
+            let mut error = String::new();
+            let mut fallback = 0;
+            let mut scores = HashMap::new();
+            for chunk in paths.chunks(if mode == 28 { 12 } else { 1 }) {
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let batch = chunk.to_vec();
+                let edit = edit.clone();
+                let profile = profile.clone();
+                let model = nima.clone();
+                let (rows, missed) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut rows: Vec<(PathBuf, Result<u8, String>)> = vec![];
+                        let mut samples = vec![];
+                        let mut indices = vec![];
+                        for p in batch {
+                            let result = if mode == 28 {
+                                film::preview_at(&p, 360).map(|pic| {
+                                    let rgb = intelligence::photo(&pic).into_rgb8();
+                                    let score = selection::quality(&rgb);
+                                    if model.is_some() {
+                                        samples.push(rgb);
+                                        indices.push(rows.len());
+                                    }
+                                    score
+                                })
+                            } else {
+                                editor::export_copy(&p, &edit, profile.as_deref(), mode == 30)
+                                    .map(|_| 0)
+                                    .map_err(|e| e.to_string())
+                            };
+                            rows.push((p, result));
+                        }
+                        let mut missed = 0;
+                        if let Some(path) = model
+                            && !samples.is_empty()
+                        {
+                            let values =
+                                intelligence::batch(&path, "nima", &samples).unwrap_or_default();
+                            let mut scores = values.lines();
+                            for i in indices {
+                                if let Ok(score) = &mut rows[i].1 {
+                                    if let Some(v) = scores
+                                        .next()
+                                        .and_then(|v| v.parse::<f32>().ok())
+                                        .filter(|v| (1.0..=10.).contains(v))
+                                    {
+                                        *score = selection::combine(*score, v)
+                                    } else {
+                                        missed += 1
+                                    }
+                                }
+                            }
+                        }
+                        (rows, missed)
+                    })
+                    .await;
+                fallback += missed;
+                for (path, r) in rows {
+                    match r {
+                        Ok(score) => {
+                            done += 1;
+                            if mode == 28 {
+                                scores.insert(path, score);
+                            }
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            error = format!(" · {} {e}", name(&path));
+                        }
+                    }
+                }
+                if this
+                    .update(cx, |s, cx| {
+                        s.msg = format!("进度 {} / {total} · 失败 {failed}", done + failed);
+                        cx.notify()
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |s, cx| {
+                s.indexing = false;
+                if mode == 28 && !scores.is_empty() {
+                    s.lib.scores = scores;
+                    s.lib.sort = 3;
+                    s.order();
+                }
+                let label = if mode != 28 {
+                    "批量导出"
+                } else if nima.is_some() {
+                    "智能评分"
+                } else {
+                    "细节评分"
+                };
+                let extra = if fallback > 0 {
+                    format!(" · {fallback} 张回退细节评分")
+                } else {
+                    String::new()
+                };
+                s.msg = format!(
+                    "{label} · 成功 {done} · 失败 {failed} · 未处理 {}{extra}{error}",
+                    total - done - failed
+                );
+                cx.notify()
+            });
+        })
+        .detach()
     }
 }
