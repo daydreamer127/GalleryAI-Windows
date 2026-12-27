@@ -553,7 +553,10 @@ impl Gallery {
     pub fn grid_ui(&self, cx: &mut Context<Self>) -> Div {
         let cols = self.lib.cols;
         let rows = self.visible.len().div_ceil(cols);
-        let mut tools = div()
+        let mut tools = self
+            .theme
+            .glass()
+            .p_2()
             .flex()
             .flex_wrap()
             .gap_1()
@@ -735,6 +738,8 @@ impl Gallery {
             .flex_shrink_0()
             .overflow_y_scroll()
             .bg(rgb(self.theme.panel))
+            .border_1()
+            .border_color(rgba((self.theme.line << 8) | 0x88))
             .rounded_2xl()
             .p_3()
             .text_sm();

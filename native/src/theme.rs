@@ -19,7 +19,7 @@ pub const DARK: Theme = Theme {
     light: false,
     background: 0x101119,
     panel: 0x191b27,
-    stage: 0x090a10,
+    stage: 0x101010,
     text: 0xf1f1fc,
     muted: 0xb5b8d1,
     button: 0x2a2d40,
@@ -33,7 +33,7 @@ pub const LIGHT: Theme = Theme {
     light: true,
     background: 0xeff0f9,
     panel: 0xffffff,
-    stage: 0xe3e5f1,
+    stage: 0xe5e5e5,
     text: 0x191c32,
     muted: 0x505675,
     button: 0xe2e5f6,
@@ -45,6 +45,10 @@ pub const LIGHT: Theme = Theme {
 };
 
 impl Theme {
+    pub fn highlight(self) -> u32 {
+        if self.light { 0x5661ba } else { 0xd9ddff }
+    }
+
     fn file() -> Option<std::path::PathBuf> {
         crate::favorites_file().map(|p| p.with_file_name("theme.txt"))
     }
@@ -82,6 +86,12 @@ mod tests {
         0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb)
     }
     #[test]
+    fn preview_surround_is_neutral() {
+        for t in [DARK, LIGHT] {
+            assert_eq!(t.stage, (t.stage & 255) * 0x010101);
+        }
+    }
+    #[test]
     fn readable_controls() {
         for t in [DARK, LIGHT] {
             for (fg, bg) in [
@@ -93,6 +103,9 @@ mod tests {
                 (t.muted, t.panel),
                 (t.muted, t.stage),
                 (t.on_accent, t.accent),
+                (t.on_accent, t.highlight()),
+                (t.text, if t.light { 0xe1e5fb } else { 0x373b53 }),
+                (t.muted, if t.light { 0xe1e5fb } else { 0x1d2036 }),
             ] {
                 let (x, y) = (luminance(fg), luminance(bg));
                 assert!((x.max(y) + 0.05) / (x.min(y) + 0.05) >= 4.5);

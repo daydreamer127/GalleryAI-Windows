@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 use gpui::prelude::FluentBuilder;
 mod catalog;
+mod chrome;
 mod color;
 mod composition;
 mod controls;
@@ -13,17 +14,18 @@ mod history;
 mod inspect;
 mod intelligence;
 mod jtl;
-mod theme;
 mod library;
 mod local;
 mod metadata;
 mod search_input;
 mod selection;
+mod theme;
 mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
     theme: theme::Theme,
+    extra_tools: bool,
     monitor_path: String,
     monitor_epoch: u64,
     inspect: inspect::Inspect,
@@ -172,6 +174,7 @@ impl Gallery {
         );
         Self {
             theme: theme::Theme::load(),
+            extra_tools: false,
             monitor_path: String::new(),
             monitor_epoch: 0,
             lib: library::Library::new(cx),
@@ -860,16 +863,23 @@ impl Gallery {
     }
     fn btn(&self, id: usize, label: String, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
+        let toolbar = matches!(id, 0..=4 | 9 | 940_000_000..=940_000_009 | 940_000_013..=940_000_015 | 940_000_017..=940_000_018 | 930_000_019 | 900_000_000..=900_000_002);
+        let row = matches!(id, 100..=999_999);
+        let accent = self.inspect.tint(t.accent, 10);
         div()
             .id(id)
-            .rounded_xl()
-            .px_3()
-            .py_2()
+            .rounded_lg()
+            .px(px(if toolbar { 9. } else { 10. }))
+            .py(px(6.))
             .text_sm()
             .cursor_pointer()
-            .bg(rgb(if on { self.inspect.tint(t.accent, 15) } else { t.button }))
+            .bg(rgba((t.button << 8) | if toolbar { 0x88 } else if row { 0x00 } else { 0xcc }))
+            .when(on, |d| d.bg(t.selected_fill(accent)))
+            .when(toolbar, |d| d.rounded_full().flex_shrink_0())
+            .when(id == 940_000_015, |d| d.max_w(px(210.)))
             .text_color(rgb(if on { t.on_accent } else { t.text }))
             .hover(move |d| d.bg(rgb(t.hover)).text_color(rgb(t.text)))
+            .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)))
             .child(div().truncate().child(label))
             .on_click(cx.listener(move |s, _, window, cx| {
                 window.focus(&s.focus);
@@ -882,6 +892,7 @@ impl Gallery {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
+                    940_000_018 => s.extra_tools = !s.extra_tools,
                     940_000_017 => {
                         if let Err(err) = s.theme.toggle() {
                             s.msg = format!("主题已切换，保存失败 · {err}");
@@ -1125,7 +1136,9 @@ impl Gallery {
     }
 }
 impl Render for Gallery {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = f32::from(window.viewport_size().width) < 1120.;
+        let short = f32::from(window.viewport_size().height) < 740.;
         let t = self.theme;
         self.inspect_preview(cx);
         let (e, _, looks) = &self.modes[self.engine];
@@ -1140,7 +1153,8 @@ impl Render for Gallery {
                 .text_xs()
                 .text_color(rgb(t.muted))
                 .px_2()
-                .py_3()
+                .py(px(if short { 5. } else { 9. }))
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(title)
         };
         let listed = self.visible.len();
@@ -1148,12 +1162,20 @@ impl Render for Gallery {
         let left = div()
             .flex()
             .flex_col()
-            .w(px(214.))
+            .w(px(if compact { 180. } else { 214. }))
             .flex_shrink_0()
-            .bg(rgb(self.inspect.tint(t.panel, 5)))
+            .bg(rgb(self.inspect.tint(t.panel, 2)))
+            .border_1()
+            .border_color(rgba((t.line << 8) | 0x88))
             .rounded_2xl()
             .p_2()
-            .child(self.search.clone())
+            .gap_1()
+            .child(
+                div()
+                    .rounded_lg()
+                    .overflow_hidden()
+                    .child(self.search.clone()),
+            )
             .child(
                 self.btn(
                     950000000,
@@ -1241,10 +1263,12 @@ impl Render for Gallery {
             .id("controls")
             .flex()
             .flex_col()
-            .w(px(286.))
+            .w(px(if compact { 266. } else { 286. }))
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(rgb(self.inspect.tint(t.panel, 5)))
+            .bg(rgb(self.inspect.tint(t.panel, 2)))
+            .border_1()
+            .border_color(rgba((t.line << 8) | 0x88))
             .rounded_2xl()
             .p_3();
         let label = |n: usize| {
@@ -1278,18 +1302,20 @@ impl Render for Gallery {
                 div()
                     .flex()
                     .gap_1()
-                    .child(button(
-                        0,
-                        if self.ordinary {
-                            "普通编辑 ✓"
-                        } else {
-                            "普通编辑"
-                        }
-                        .into(),
-                        self.ordinary,
-                        cx,
-                    ))
-                    .child(button(40, "胶片显影".into(), !self.ordinary, cx)),
+                    .my_1()
+                    .rounded_xl()
+                    .p_1()
+                    .bg(rgba((t.button << 8) | 0x78))
+                    .child(
+                        button(0, "普通编辑".into(), self.ordinary, cx)
+                            .flex_1()
+                            .text_center(),
+                    )
+                    .child(
+                        button(40, "胶片显影".into(), !self.ordinary, cx)
+                            .flex_1()
+                            .text_center(),
+                    ),
             )
             .child(button(
                 74,
@@ -1489,7 +1515,11 @@ impl Render for Gallery {
                     cx,
                 ));
                 let points = g.curves[g.channel];
-                let ink = (if t.light { [t.text, 0xb31c37, 0x8b3baa, 0x2154c0] } else { [t.text, 0xff807b, 0xe2a2ff, 0x76b5ff] })[g.channel];
+                let ink = (if t.light {
+                    [t.text, 0xb31c37, 0x8b3baa, 0x2154c0]
+                } else {
+                    [t.text, 0xff807b, 0xe2a2ff, 0x76b5ff]
+                })[g.channel];
                 panel = panel.child(
                     div().p_2().bg(rgb(t.panel)).rounded_lg().child(
                         canvas(
@@ -1786,7 +1816,7 @@ impl Render for Gallery {
             .justify_center()
             .items_center()
             .bg(rgb(t.stage))
-            .rounded_xl()
+            .rounded_2xl()
             .overflow_hidden();
         if movie {
             stage = stage.child(self.btn(950000018, "▶ 使用系统播放器播放".into(), true, cx))
@@ -1807,13 +1837,19 @@ impl Render for Gallery {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap_4()
-                    .child(div().text_2xl().child("从本地图库开始"))
+                    .gap_3()
+                    .child(t.mark())
+                    .child(
+                        div()
+                            .text_2xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("打开本地照片"),
+                    )
                     .child(
                         div()
                             .text_sm()
                             .text_color(rgb(t.muted))
-                            .child("选择照片，或一次载入整个文件夹"),
+                            .child("拖入照片或文件夹，开始选片和显影"),
                     )
                     .child(self.btn(1_000_000_000, "选择文件夹".into(), true, cx)),
             )
@@ -1822,69 +1858,11 @@ impl Render for Gallery {
         } else {
             stage = stage.child("预览不可用")
         }
-        let mut tools = div().flex().flex_wrap().gap_1().items_center();
-        if p.is_some() && !movie {
-            let profile = if self.inspect.managed.is_some() {
-                self.monitor_path
-                    .rsplit(['/', '\\'])
-                    .next()
-                    .unwrap_or("ICC")
-            } else {
-                "sRGB 回退"
-            };
-            tools = tools.child(self.btn(940_000_015, format!("刷新 ICC · {profile}"), false, cx))
-        }
-        if movie {
+        let mut tools = t.glass().p_1().flex().flex_wrap().gap_1().items_center();
+        if p.is_some() {
             tools = tools
                 .child(self.btn(940_000_000, "上一张".into(), false, cx))
                 .child(self.btn(940_000_001, "下一张".into(), false, cx));
-        }
-        if p.is_some() && !movie {
-            tools = tools
-                .child(self.btn(940_000_000, "上一张".into(), false, cx))
-                .child(self.btn(940_000_001, "下一张".into(), false, cx))
-                .child(self.btn(940_000_002, "网格".into(), self.view.grid, cx))
-                .child(self.btn(940_000_003, "适应".into(), false, cx))
-                .child(self.btn(940_000_004, "A/B 分屏".into(), self.inspect.split, cx))
-                .child(self.btn(
-                    940_000_005,
-                    "当前存为 A".into(),
-                    self.inspect.snapshot.is_some(),
-                    cx,
-                ))
-                .child(self.btn(940_000_006, "A 恢复原片".into(), false, cx))
-                .child(self.btn(940_000_007, "明暗警告".into(), self.inspect.mark, cx))
-                .when(!movie, |d| {
-                    d.child(self.btn(940_000_009, "Windows HDR".into(), false, cx))
-                })
-                .when(self.inspect.split, |d| {
-                    d.child(self.btn(940_000_013, "−".into(), false, cx))
-                        .child(self.btn(
-                            940_000_008,
-                            format!("A {:.0}% · 居中", 100. * self.view.divider),
-                            false,
-                            cx,
-                        ))
-                        .child(self.btn(940_000_014, "+".into(), false, cx))
-                })
-        }
-        if let Some(chart) = &self.histogram {
-            tools = tools.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(div().text_xs().child(self.inspect.stats.clone()))
-                    .child(img(chart.clone()).w(px(180.)).h(px(64.))),
-            )
-        }
-        if let Some(im) = &self.preview {
-            let dim = self.cropped.as_ref().unwrap_or(im).size(0);
-            tools = tools.child(self.btn(
-                930_000_019,
-                format!("{} × {} · {}", dim.width.0, dim.height.0, "1:1"),
-                self.view.active(),
-                cx,
-            ))
         }
         if p.is_some() && !locked && !self.busy && !movie {
             tools = tools.child(
@@ -1906,6 +1884,82 @@ impl Render for Gallery {
                     .child(self.btn(900_000_002, "导出 Ultra HDR".into(), true, cx))
             }
         }
+        if p.is_some() && !movie {
+            tools = tools
+                .child(self.btn(940_000_003, "适应".into(), false, cx))
+                .child(self.btn(940_000_004, "A/B 分屏".into(), self.inspect.split, cx))
+                .child(
+                    self.btn(
+                        940_000_018,
+                        if self.extra_tools {
+                            "收起工具"
+                        } else {
+                            "更多工具"
+                        }
+                        .into(),
+                        self.extra_tools,
+                        cx,
+                    ),
+                );
+            if self.extra_tools {
+                let profile = if self.inspect.managed.is_some() {
+                    self.monitor_path
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or("ICC")
+                } else {
+                    "sRGB 回退"
+                };
+                tools = tools
+                    .child(self.btn(940_000_015, format!("刷新 ICC · {profile}"), false, cx))
+                    .child(self.btn(940_000_002, "网格".into(), self.view.grid, cx))
+                    .child(self.btn(940_000_007, "明暗警告".into(), self.inspect.mark, cx))
+                    .child(self.btn(940_000_009, "Windows HDR".into(), false, cx));
+            }
+            if self.inspect.split || self.extra_tools {
+                tools = tools
+                    .child(self.btn(
+                        940_000_005,
+                        "当前存为 A".into(),
+                        self.inspect.snapshot.is_some(),
+                        cx,
+                    ))
+                    .child(self.btn(940_000_006, "A 恢复原片".into(), false, cx));
+            }
+            if self.inspect.split {
+                tools = tools
+                    .child(self.btn(940_000_013, "−".into(), false, cx))
+                    .child(self.btn(
+                        940_000_008,
+                        format!("A {:.0}% · 居中", 100. * self.view.divider),
+                        false,
+                        cx,
+                    ))
+                    .child(self.btn(940_000_014, "+".into(), false, cx));
+            }
+        }
+        if let Some(chart) = &self.histogram {
+            tools = tools.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_xs().child(self.inspect.stats.clone()))
+                    .child(
+                        img(chart.clone())
+                            .w(px(if compact { 145. } else { 180. }))
+                            .h(px(if short { 42. } else { 60. })),
+                    ),
+            )
+        }
+        if let Some(im) = &self.preview {
+            let dim = self.cropped.as_ref().unwrap_or(im).size(0);
+            tools = tools.child(self.btn(
+                930_000_019,
+                format!("{} × {} · {}", dim.width.0, dim.height.0, "1:1"),
+                self.view.active(),
+                cx,
+            ))
+        }
         let center = div()
             .flex_1()
             .min_w_0()
@@ -1913,53 +1967,72 @@ impl Render for Gallery {
             .flex_col()
             .gap_2()
             .child(stage)
-            .child(
-                div().text_sm().truncate().child(
-                    p.and_then(|p| self.tags.get(p))
-                        .map(|t| t.2.clone())
-                        .unwrap_or_default(),
-                ),
+            .when_some(
+                p.and_then(|p| self.tags.get(p))
+                    .filter(|tag| !tag.2.is_empty()),
+                |d, tag| {
+                    d.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .truncate()
+                            .child(tag.2.clone()),
+                    )
+                },
             )
-            .child(tools)
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_sm()
-                    .text_color(rgb(t.muted))
-                    .child(if p.is_some() {
-                        format!("{} / {}", self.index + 1, self.photos.len())
-                    } else {
-                        "".into()
-                    })
-                    .child(if self.ordinary {
-                        editor::LOOKS[self.edit.look].to_string()
-                    } else {
-                        looks[self.look].1.clone()
-                    })
-                    .child(
-                        if self.proof.is_some() && self.result.is_some() && !self.before {
-                            "预览"
-                        } else if self.result.is_some() && !self.before {
-                            "成片"
+            .when(p.is_some(), |d| {
+                d.child(
+                    div()
+                        .id("viewer-tools")
+                        .max_h(px(if short { 146. } else { 202. }))
+                        .overflow_y_scroll()
+                        .flex_shrink_0()
+                        .child(tools),
+                )
+            })
+            .when(p.is_some(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .text_sm()
+                        .text_color(rgb(t.muted))
+                        .child(format!("{} / {}", self.index + 1, self.photos.len()))
+                        .child(if self.ordinary {
+                            editor::LOOKS[self.edit.look].to_string()
                         } else {
-                            "原片"
-                        },
-                    ),
-            );
-        let mut bar = div()
+                            looks[self.look].1.clone()
+                        })
+                        .child(
+                            if self.proof.is_some() && self.result.is_some() && !self.before {
+                                "预览"
+                            } else if self.result.is_some() && !self.before {
+                                "成片"
+                            } else {
+                                "原片"
+                            },
+                        ),
+                )
+            });
+        let mut bar = t
+            .glass()
             .flex()
+            .flex_wrap()
             .items_center()
-            .gap_2()
+            .flex_shrink_0()
+            .px_2()
+            .py(px(if short { 4. } else { 7. }))
+            .gap(px(if compact { 4. } else { 7. }))
+            .child(t.mark())
             .child(
                 div()
-                    .text_xl()
-                    .text_color(rgb(t.accent))
-                    .mr_4()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(t.text))
+                    .mr_2()
                     .child("GalleryAI"),
             )
-            .child(self.btn(940_000_017, if t.light { "切换暗色" } else { "切换亮色" }.into(), false, cx))
-            .child(self.btn(0, "打开照片".into(), false, cx))
+            .child(self.btn(0, "打开照片".into(), p.is_none(), cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx));
         if p.is_some() {
@@ -1992,7 +2065,19 @@ impl Render for Gallery {
                 ),
             )
         }
-        bar = bar.child(div().flex_1());
+        bar = bar.child(div().flex_1()).child(
+            self.btn(
+                940_000_017,
+                if t.light {
+                    "暗色模式"
+                } else {
+                    "亮色模式"
+                }
+                .into(),
+                false,
+                cx,
+            ),
+        );
         if self.busy {
             bar = bar.child("处理中…")
         } else if movie || self.lib.grid {
@@ -2038,9 +2123,9 @@ impl Render for Gallery {
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
-            .p_4()
-            .bg(rgb(self.inspect.tint(t.background, 3)))
+            .gap(px(if short { 7. } else { 10. }))
+            .p(px(if compact || short { 8. } else { 14. }))
+            .bg(t.backdrop(self.inspect.tint(t.background, 3)))
             .text_color(rgb(t.text))
             .font_family("Microsoft YaHei UI")
             .child(bar)
@@ -2058,21 +2143,35 @@ impl Render for Gallery {
             )
             .child(
                 div()
-                    .truncate()
-                    .text_sm()
-                    .text_color(rgb(t.muted))
-                    .child(self.msg.clone()),
-            )
-            .child(
-                div()
-                    .id("credit")
-                    .cursor_pointer()
-                    .text_sm()
-                    .text_color(rgb(self.inspect.tint(t.accent, 15)))
-                    .child("Jiangtherapee-to-Leica 1.3.4 ↗ · 姜尧耕 · 仅限非商业使用")
-                    .on_click(|_, _, cx| {
-                        cx.open_url("https://github.com/y-g-jiang/Jiangtherapee-To-Leica")
-                    }),
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .child(self.msg.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("credit")
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(rgb(self.inspect.tint(t.accent, 6)))
+                            .child(if compact {
+                                "JTL ↗ · 姜尧耕 · 仅限非商业使用"
+                            } else {
+                                "Jiangtherapee-to-Leica 1.3.4 ↗ · 姜尧耕 · 仅限非商业使用"
+                            })
+                            .on_click(|_, _, cx| {
+                                cx.open_url("https://github.com/y-g-jiang/Jiangtherapee-To-Leica")
+                            }),
+                    ),
             )
     }
 }
