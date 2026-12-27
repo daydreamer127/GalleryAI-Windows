@@ -1,200 +1,2100 @@
 #![windows_subsystem = "windows"]
+use gpui::prelude::FluentBuilder;
+mod catalog;
+mod color;
+mod composition;
+mod controls;
+mod crop;
+mod editor;
 mod film;
+mod grading;
+mod hdr;
+mod history;
+mod inspect;
+mod intelligence;
 mod jtl;
-mod resources;
+mod library;
+mod local;
+mod metadata;
+mod search_input;
+mod selection;
+mod viewer;
 use gpui::*;
-use tiny_http::{Header, Response, Server};
-use wry::{
-    Rect, WebContext, WebView, WebViewBuilder,
-    dpi::{LogicalPosition, LogicalSize},
-};
-include!(concat!(env!("OUT_DIR"), "/assets.rs"));
-const HOST: &str = "127.0.0.1:48263";
-const URL: &str = "http://127.0.0.1:48263/";
-const BAR: f32 = 46.;
-fn serve(server: Server) {
-    for req in server.incoming_requests() {
-        if req.url() == "/develop" {
-            film::handle(req, HOST);
-            continue;
-        }
-        let path = req.url().split('?').next().unwrap_or("/");
-        let path = if path == "/" { "/index.html" } else { path };
-        if req
-            .headers()
-            .iter()
-            .any(|h| h.field.equiv("Host") && h.value.as_str() != HOST)
-            || req.method() != &tiny_http::Method::Get
-        {
-            let _ = req.respond(Response::empty(403));
-            continue;
-        }
-        if path == "/resources" {
-            let files = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(resources::installed))
-                .unwrap_or_default();
-            let _ = req.respond(
-                Response::from_string(files)
-                    .with_header(Header::from_bytes("Cache-Control", "no-store").unwrap()),
-            );
-            continue;
-        }
-        let Some(bytes) = asset(path) else {
-            let _ = req.respond(Response::empty(404));
-            continue;
-        };
-        let mime = match path.rsplit('.').next().unwrap_or("") {
-            "html" => "text/html; charset=utf-8",
-            "js" | "mjs" => "text/javascript",
-            "css" => "text/css",
-            "wasm" => "application/wasm",
-            "txt" => "text/plain; charset=utf-8",
-            _ => "application/octet-stream",
-        };
-        let csp = if matches!(path, "/runtime/worker.js" | "/runtime/hdr.js") {
-            "default-src 'self'; script-src 'self' 'unsafe-eval'"
-        } else {
-            include_str!("../../policy.txt").trim()
-        };
-        let headers = vec![
-            Header::from_bytes("Content-Type", mime).unwrap(),
-            Header::from_bytes("Cache-Control", "no-store").unwrap(),
-            Header::from_bytes("Content-Security-Policy", csp).unwrap(),
-        ];
-        let _ = req.respond(Response::new(
-            200.into(),
-            headers,
-            bytes,
-            Some(bytes.len()),
-            None,
-        ));
-    }
-}
+use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
-    web: Option<WebView>,
-    error: String,
+    monitor_path: String,
+    monitor_epoch: u64,
+    inspect: inspect::Inspect,
+    lib: library::Library,
+    preview: Option<std::sync::Arc<RenderImage>>,
+    cache: std::collections::VecDeque<(
+        PathBuf,
+        std::sync::Arc<RenderImage>,
+        Option<std::sync::Arc<RenderImage>>,
+    )>,
+    decoding: bool,
+    requested: Option<PathBuf>,
+    photos: Vec<PathBuf>,
+    index: usize,
+    favorites: std::collections::BTreeSet<PathBuf>,
+    favorites_only: bool,
+    listed_scroll: UniformListScrollHandle,
+    visible: Vec<usize>,
+    search: Entity<search_input::TextInput>,
+    query: String,
+    tags: catalog::Index,
+    indexing: bool,
+    cropping: bool,
+    crop: crop::Crop,
+    cropped: Option<std::sync::Arc<RenderImage>>,
+    cubes: Vec<PathBuf>,
+    profiles: Vec<PathBuf>,
+    source: usize,
+    target: usize,
+    modes: Vec<(String, String, Vec<(String, String)>)>,
+    engine: usize,
+    look: usize,
+    settings: controls::Settings,
+    tuning: bool,
+    edit: editor::Edit,
+    fine: bool,
+    view: viewer::View,
+    focus: FocusHandle,
+    analysis: Option<composition::Analysis>,
+    generation: u64,
+    analyzing: bool,
+    ordinary: bool,
+    output: bool,
+    proof: Option<tempfile::NamedTempFile>,
+    histogram: Option<std::sync::Arc<RenderImage>>,
+    result: Option<PathBuf>,
+    before: bool,
+    msg: String,
+    busy: bool,
 }
-fn rect(window: &Window) -> Rect {
-    let s = window.viewport_size();
-    Rect {
-        position: LogicalPosition::new(0., BAR).into(),
-        size: LogicalSize::new(
-            f32::from(s.width).max(1.),
-            (f32::from(s.height) - BAR).max(1.),
+fn favorites_file() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(|root| PathBuf::from(root).join("GalleryAI").join("favorites.json"))
+}
+fn name(p: &PathBuf) -> String {
+    p.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+fn profile(p: &PathBuf) -> bool {
+    if film::ext(p) != "dcp" || !fs::metadata(p).is_ok_and(|m| (8..=32000000).contains(&m.len())) {
+        return false;
+    }
+    fs::read(p).is_ok_and(|b| {
+        matches!(
+            &b[..4],
+            b"II*\0" | b"MM\0*" | b"IIRC" | b"MMCR" | b"IICR" | b"MMRC"
         )
-        .into(),
+    })
+}
+fn collect(paths: Vec<PathBuf>, dcps: bool) -> Vec<PathBuf> {
+    let mut items = vec![];
+    let mut todo = paths;
+    while let Some(p) = todo.pop() {
+        if p.is_symlink() {
+            continue;
+        }
+        if p.is_dir() {
+            if let Ok(dir) = fs::read_dir(p) {
+                todo.extend(dir.flatten().map(|x| x.path()))
+            }
+        } else if if dcps {
+            profile(&p)
+        } else {
+            metadata::video(&p)
+                || film::raw(&p)
+                || matches!(
+                    film::ext(&p).as_str(),
+                    "jpg"
+                        | "jpeg"
+                        | "png"
+                        | "tiff"
+                        | "tif"
+                        | "webp"
+                        | "bmp"
+                        | "heic"
+                        | "heif"
+                        | "gif"
+                        | "avif"
+                )
+        } {
+            items.push(p)
+        }
+    }
+    items.sort();
+    items.dedup();
+    items
+}
+impl Gallery {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let search = search_input::create(cx);
+        cx.observe(&search, |s, field, cx| {
+            let query = field.read(cx).content.trim().to_lowercase();
+            if s.query != query {
+                s.query = query;
+                s.filter();
+                cx.notify()
+            }
+        })
+        .detach();
+        let data: serde_json::Value =
+            serde_json::from_str(include_str!("../../src/film.json")).unwrap();
+        let mut modes = vec![];
+        for (id, v) in data["engines"].as_object().unwrap() {
+            modes.push((
+                id.clone(),
+                v["name"].as_str().unwrap().into(),
+                v["looks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| {
+                        (
+                            l["id"].as_str().unwrap().into(),
+                            l["label"].as_str().unwrap().into(),
+                        )
+                    })
+                    .collect(),
+            ))
+        }
+        modes.sort_by_key(|m| m.0 != "jtl");
+        let profiles = collect(
+            vec![std::env::current_exe().unwrap().with_file_name("dcp")],
+            true,
+        );
+        Self {
+            monitor_path: String::new(),
+            monitor_epoch: 0,
+            lib: library::Library::new(cx),
+            inspect: Default::default(),
+            preview: None,
+            cache: Default::default(),
+            decoding: false,
+            requested: None,
+            photos: vec![],
+            index: 0,
+            favorites: favorites_file()
+                .and_then(|p| fs::read(p).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default(),
+            favorites_only: false,
+            listed_scroll: UniformListScrollHandle::new(),
+            visible: vec![],
+            search,
+            query: String::new(),
+            tags: catalog::load(),
+            indexing: false,
+            cropping: false,
+            crop: Default::default(),
+            cropped: None,
+            cubes: favorites_file()
+                .and_then(|p| fs::read(p.with_file_name("cubes.json")).ok())
+                .and_then(|b| serde_json::from_slice(&b).ok())
+                .unwrap_or_default(),
+            profiles,
+            source: 0,
+            target: 0,
+            modes,
+            engine: 0,
+            look: 0,
+            settings: Default::default(),
+            tuning: false,
+            edit: editor::Edit {
+                logs: favorites_file()
+                    .and_then(|p| fs::read(p.with_file_name("llog.json")).ok())
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default(),
+                ..Default::default()
+            },
+            fine: false,
+            view: Default::default(),
+            focus: cx.focus_handle(),
+            analysis: None,
+            generation: 0,
+            analyzing: false,
+            ordinary: false,
+            output: false,
+            proof: None,
+            histogram: None,
+            result: None,
+            before: false,
+            msg: "选择本地照片或文件夹".into(),
+            busy: false,
+        }
+    }
+    fn refresh_monitor(&mut self, window: &mut Window, force: bool, cx: &mut Context<Self>) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win) = handle.as_raw() else {
+            return;
+        };
+        unsafe extern "C" {
+            fn ga_profile(hwnd: isize, path: *mut u16) -> bool;
+        }
+        let mut buf = [0u16; 1024];
+        let path = if unsafe { ga_profile(win.hwnd.get(), buf.as_mut_ptr()) } {
+            String::from_utf16_lossy(&buf[..buf.iter().position(|c| *c == 0).unwrap_or(buf.len())])
+        } else {
+            String::new()
+        };
+        if !force && path == self.monitor_path {
+            return;
+        }
+        self.monitor_path = path;
+        self.monitor_epoch += 1;
+        for (_, im, screen) in self.cache.drain(..) {
+            cx.drop_image(im, None);
+            if let Some(im) = screen {
+                cx.drop_image(im, None)
+            }
+        }
+        self.inspect.snapshot = None;
+        self.inspect.original = None;
+        self.inspect.split = false;
+        if let Some(p) = self.requested.clone() {
+            self.request(p, cx)
+        }
+        cx.notify()
+    }
+    fn filter(&mut self) {
+        let today = chrono::Local::now().date_naive();
+        self.visible = self
+            .photos
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                if self.lib.minimum > 0
+                    && self.lib.ratings.get(p).copied().unwrap_or(0) < self.lib.minimum
+                {
+                    return None;
+                }
+                if self.favorites_only && !self.favorites.contains(p) {
+                    return None;
+                }
+                if self.query.is_empty() {
+                    return Some(i);
+                }
+                let tags = self.tags.get(p).map(|v| v.2.as_str()).unwrap_or("");
+                let ocr = self.lib.ocr.get(p).map(|v| v.2.as_str()).unwrap_or("");
+                let info = self
+                    .lib
+                    .meta
+                    .get(p)
+                    .map(|(d, c)| format!("{} {}", metadata::dates(d.date(), today), c))
+                    .unwrap_or_default();
+                let text = format!("{} {} {} {}", name(p), tags, ocr, info).to_lowercase();
+                selection::matches(
+                    &self.query,
+                    &text,
+                    self.lib.ratings.get(p).copied().unwrap_or(0),
+                    self.favorites.contains(p),
+                )
+                .then_some(i)
+            })
+            .collect();
+        self.order()
+    }
+    fn classify(&mut self, cx: &mut Context<Self>) {
+        if self.indexing || self.photos.is_empty() {
+            return;
+        }
+        self.indexing = true;
+        let paths = self.photos.clone();
+        let index = self.tags.clone();
+        self.lib.stop = Default::default();
+        let stop = self.lib.stop.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { catalog::classify(paths, index, stop) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.indexing = false;
+                match result {
+                    Ok((tags, failed)) => {
+                        s.tags = tags;
+                        s.filter();
+                        s.msg = format!("AI 索引完成 · 跳过 {failed} 张")
+                    }
+                    Err(e) => s.msg = format!("AI 索引失败 · {e}"),
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn update_crop(&mut self, cx: &mut Context<Self>) {
+        if let Some(screen) = self.inspect.screen.take() {
+            cx.drop_image(screen, None)
+        }
+        if let Some(old) = self.cropped.take() {
+            cx.drop_image(old, None)
+        }
+        if let Some(old) = self.histogram.take() {
+            cx.drop_image(old, None)
+        }
+        if let Some(old) = self.inspect.marked.take() {
+            cx.drop_image(old, None)
+        }
+        let processed = self.result.is_some() && !self.before;
+        self.inspect.screen = self.inspect.managed.as_ref().map(|p| {
+            if processed {
+                p.clone()
+            } else {
+                inspect::crop_image(p, self.crop)
+            }
+        });
+        if processed {
+            return;
+        }
+        let Some(pic) = &self.preview else { return };
+        if self.crop != Default::default() {
+            self.cropped = Some(inspect::crop_image(pic, self.crop))
+        }
+    }
+    fn toggle_favorite(&mut self) -> std::io::Result<()> {
+        let Some(photo) = self.photos.get(self.index) else {
+            return Ok(());
+        };
+        let mut next = self.favorites.clone();
+        if !next.remove(photo) {
+            next.insert(photo.clone());
+        }
+        let path = favorites_file().ok_or_else(|| std::io::Error::other("无法定位本地收藏目录"))?;
+        let parent = path.parent().unwrap();
+        fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(&mut file, &next)?;
+        file.as_file_mut().sync_all()?;
+        file.persist(path).map_err(|e| e.error)?;
+        self.favorites = next;
+        self.filter();
+        Ok(())
+    }
+    fn match_camera(&mut self, manual: bool, cx: &mut Context<Self>) {
+        let Some(path) = self.photos.get(self.index).cloned() else {
+            return;
+        };
+        if !film::raw(&path) || self.profiles.is_empty() {
+            if manual {
+                self.msg = "请打开 RAW 并导入源 DCP".into()
+            }
+            return;
+        }
+        let profiles = self.profiles.clone();
+        let generation = self.generation;
+        let current = self.source;
+        cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_executor()
+                .spawn(async move { metadata::match_dcp(&path, &profiles) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if s.generation != generation || s.source != current || s.busy {
+                    return;
+                }
+                if let Some(i) = found {
+                    s.source = i;
+                    s.msg = format!("匹配源 DCP · {}", name(&s.profiles[i - 1]));
+                    if manual {
+                        s.remember()
+                    }
+                } else if manual {
+                    s.msg = "未找到唯一匹配的机身配置，请手动选择源 DCP".into()
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.lib.confirm = None;
+        self.lib.review.clear();
+        self.generation += 1;
+        self.inspect = Default::default();
+        self.view.divider = 0.5;
+        self.analysis = None;
+        self.analyzing = false;
+        self.view.reset();
+        self.result = None;
+        self.proof = None;
+        self.before = false;
+        self.preview = None;
+        self.inspect.managed = None;
+        self.source = 0;
+        self.target = 0;
+        self.restore();
+        if self.source == 0 {
+            self.match_camera(false, cx)
+        }
+        if let Ok(row) = self.visible.binary_search(&self.index) {
+            self.listed_scroll
+                .scroll_to_item(row, ScrollStrategy::Center);
+        }
+        let path = self.photos[self.index].clone();
+        self.msg = format!(
+            "{} / {} · {}",
+            self.index + 1,
+            self.photos.len(),
+            name(&path)
+        );
+        if metadata::video(&path) {
+            self.requested = None;
+            self.update_crop(cx);
+            return;
+        }
+        self.request(path, cx)
+    }
+    fn request(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.lib.confirm = None;
+        self.lib.review.clear();
+        if let Some(old) = self.histogram.take() {
+            cx.drop_image(old, None)
+        }
+        self.preview = None;
+        self.inspect.managed = None;
+        self.update_crop(cx);
+        self.requested = Some(path.clone());
+        if let Some(i) = self.cache.iter().position(|(p, _, _)| p == &path) {
+            let pair = self.cache.remove(i).unwrap();
+            self.preview = Some(pair.1.clone());
+            self.inspect.managed = pair.2.clone();
+            self.update_crop(cx);
+            self.cache.push_front(pair);
+            self.analyze_crop(cx);
+            return;
+        }
+        if self.decoding {
+            return;
+        }
+        self.decoding = true;
+        let size = self.edit.size;
+        let epoch = self.monitor_epoch;
+        cx.spawn(async move |this, cx| {
+            let work = path.clone();
+            let res = cx
+                .background_executor()
+                .spawn(async move { film::preview_pair(&work, editor::SIZES[size], true) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.decoding = false;
+                if s.monitor_epoch != epoch
+                    || s.edit.size != size
+                    || s.requested.as_ref() != Some(&path)
+                {
+                    if let Some(next) = s.requested.clone() {
+                        s.request(next, cx)
+                    }
+                } else {
+                    match res {
+                        Ok((im, screen)) => {
+                            s.inspect.managed = screen.clone();
+                            s.preview = Some(im.clone());
+                            s.analyze_crop(cx);
+                            s.update_crop(cx);
+                            s.cache.push_front((path, im, screen));
+                            if s.cache.len() > if size > 1 { 1 } else { 3 } {
+                                if let Some((_, old, screen)) = s.cache.pop_back() {
+                                    if let Some(im) = screen {
+                                        cx.drop_image(im, None)
+                                    }
+                                    cx.drop_image(old, None)
+                                }
+                            }
+                        }
+                        Err(e) => s.msg = e,
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn store_library(&mut self, logs: bool) {
+        let Some(path) = favorites_file()
+            .map(|p| p.with_file_name(if logs { "llog.json" } else { "cubes.json" }))
+        else {
+            return;
+        };
+        let result = (|| -> std::io::Result<()> {
+            let dir = path.parent().unwrap();
+            fs::create_dir_all(dir)?;
+            let mut f = tempfile::NamedTempFile::new_in(dir)?;
+            if logs {
+                serde_json::to_writer(&mut f, &self.edit.logs)?
+            } else {
+                serde_json::to_writer(&mut f, &self.cubes)?
+            }
+            f.persist(path)?;
+            Ok(())
+        })();
+        if let Err(e) = result {
+            self.msg = format!("调色文件索引保存失败 · {e}")
+        }
+    }
+    fn pick(&mut self, kind: usize, cx: &mut Context<Self>) {
+        let r = cx.prompt_for_paths(PathPromptOptions {
+            files: kind != 1,
+            directories: kind == 1,
+            multiple: kind != 1 && kind < 5,
+            prompt: None,
+        });
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let paths = if let Ok(Ok(Some(p))) = r.await {
+                Some(
+                    cx.background_executor()
+                        .spawn(async move {
+                            let count = p.len();
+                            let items = match kind {
+                                3 => p
+                                    .into_iter()
+                                    .filter(|file| {
+                                        film::ext(file) == "cube" && color::Grid::cube(file).is_ok()
+                                    })
+                                    .collect(),
+                                4 => p
+                                    .into_iter()
+                                    .filter(|file| {
+                                        matches!(film::ext(file).as_str(), "cube" | "bin")
+                                            && editor::library(file).is_ok()
+                                    })
+                                    .collect(),
+                                5 | 6 => p
+                                    .into_iter()
+                                    .filter(|file| {
+                                        film::ext(file) == "onnx"
+                                            && intelligence::model(
+                                                file,
+                                                if kind == 5 { "nima" } else { "subject" },
+                                                &image::RgbImage::new(32, 32),
+                                            )
+                                            .is_ok()
+                                    })
+                                    .collect(),
+                                2 => collect(p, true),
+                                _ => p,
+                            };
+                            (count, items)
+                        })
+                        .await,
+                )
+            } else {
+                None
+            };
+            let _ = this.update(cx, |s, cx| {
+                s.busy = false;
+                if let Some((total, list)) = paths {
+                    if list.is_empty() {
+                        s.msg = if kind >= 5 {
+                            "ONNX 模型验证失败，请检查模型格式"
+                        } else if kind >= 3 {
+                            "无法读取调色文件，请检查类型、尺寸和数据"
+                        } else {
+                            "未找到支持的文件"
+                        }
+                        .into()
+                    } else if kind >= 5 {
+                        s.lib.models[kind - 5] = Some(list[0].clone());
+                        s.msg = match library::save_models(&s.lib.models) {
+                            Ok(()) => "模型验证成功，在裁剪面板中使用".into(),
+                            Err(e) => e.to_string(),
+                        };
+                        s.analysis = None;
+                        s.generation += 1;
+                        s.analyzing = false;
+                        s.analyze_crop(cx)
+                    } else if kind >= 3 {
+                        let path = list[0].clone();
+                        if kind == 3 {
+                            s.edit.cube = Some(path);
+                            s.msg = format!(
+                                "已读取 {} 个 Cube，跳过 {} 个",
+                                list.len(),
+                                total - list.len()
+                            );
+                            for file in list {
+                                if !s.cubes.contains(&file) {
+                                    s.cubes.push(file)
+                                }
+                            }
+                            s.store_library(false);
+                            s.remember()
+                        } else {
+                            let looks = &s.modes[s.engine].2;
+                            let mut count = 0;
+
+                            for path in list {
+                                let stem = path
+                                    .file_stem()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .to_lowercase();
+                                let key = stem
+                                    .trim_start_matches("leica_")
+                                    .trim_start_matches("llog_")
+                                    .trim_end_matches('_')
+                                    .trim_end_matches("_65")
+                                    .trim_end_matches("_33")
+                                    .trim_end_matches("_rec2020_llog_to_rec709_gamma24");
+                                let Some(slot) = looks
+                                    .iter()
+                                    .find(|v| v.0 == key)
+                                    .or_else(|| if total == 1 { looks.get(s.look) } else { None })
+                                else {
+                                    continue;
+                                };
+                                s.edit.logs.insert(slot.0.clone(), path);
+                                count += 1;
+                            }
+                            s.msg = format!("L-Log 已关联 {count} 项，跳过 {} 项", total - count);
+                            s.store_library(true)
+                        }
+                    } else if kind == 2 {
+                        let mut selected = 0;
+                        for p in list {
+                            selected = match s.profiles.iter().position(|file| *file == p) {
+                                Some(i) => i + 1,
+                                None => {
+                                    s.profiles.push(p);
+                                    s.profiles.len()
+                                }
+                            };
+                        }
+                        if s.ordinary {
+                            s.edit.profile = selected
+                        } else {
+                            s.source = selected
+                        }
+                        s.msg = format!("已读取 {} 份 DCP", s.profiles.len());
+                        s.remember()
+                    } else {
+                        s.scan(list, kind == 1, cx)
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn develop(&mut self, hdr: bool, preview: bool, copy_only: bool, cx: &mut Context<Self>) {
+        self.export(hdr, preview, copy_only, 0, cx)
+    }
+    fn export(
+        &mut self,
+        hdr: bool,
+        preview: bool,
+        copy_only: bool,
+        format: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(p) = self.photos.get(self.index).cloned() else {
+            return;
+        };
+        let mut edit = self.edit.clone();
+        edit.subject_model = self.lib.models[1].clone();
+        let ordinary = self.ordinary;
+        let (e, _, looks) = &self.modes[self.engine];
+        let e = e.clone();
+        let l = looks[self.look].0.clone();
+        let get = |n: usize| self.profiles.get(n.wrapping_sub(1)).cloned();
+        let (src, dst) = (get(self.source), get(self.target));
+        let settings = self.settings.clone();
+        let crop = self.crop;
+        if hdr && !ordinary && edit.post {
+            self.msg = "导出原生 HDR 前请关闭胶片后调色".into();
+            return;
+        }
+        if hdr && !settings.hdr(&e) {
+            return;
+        }
+        let profile = get(edit.profile);
+        let extension = if format == 2 {
+            film::ext(&p)
+        } else if hdr || format != 0 {
+            "jpg".into()
+        } else {
+            "tif".into()
+        };
+        let wide = edit.p3 && format != 2;
+        self.busy = true;
+        self.msg = "正在本地显影…".into();
+        cx.spawn(async move |this, cx| {
+            let r = cx
+                .background_executor()
+                .spawn(async move {
+                    (|| -> Result<(PathBuf, Option<tempfile::NamedTempFile>), String> {
+                        let b = (|| -> color::Result<Vec<u8>> {
+                            if format == 2 {
+                                return Ok(fs::read(&p)?);
+                            }
+                            if copy_only {
+                                return editor::tiff(
+                                    crop.apply(crop::working(&p, wide)?),
+                                    wide,
+                                    wide,
+                                );
+                            }
+                            if !ordinary {
+                                let bytes = film::render(
+                                    &p,
+                                    &e,
+                                    &l,
+                                    src,
+                                    dst,
+                                    crop,
+                                    &settings,
+                                    hdr,
+                                    preview,
+                                    &edit,
+                                    wide,
+                                    format != 0,
+                                )?;
+                                return if format == 3 {
+                                    hdr::rebuild(&p, bytes, crop)
+                                } else {
+                                    Ok(bytes)
+                                };
+                            }
+                            let im = edit.photo(&p, profile.as_deref(), crop, preview)?;
+                            if format == 0 {
+                                return editor::tiff(im, wide, wide);
+                            }
+                            let jpg = editor::jpeg_profile(im, &p, edit.exif, wide, wide)?;
+                            if format == 3 {
+                                return hdr::rebuild(&p, jpg, crop);
+                            }
+                            Ok(jpg)
+                        })()
+                        .map_err(|err| err.to_string())?;
+                        let (e, l) = if format == 2 {
+                            ("original".into(), "copy".into())
+                        } else if ordinary {
+                            ("edit".into(), editor::LOOKS[edit.look].to_string())
+                        } else {
+                            (e, l)
+                        };
+                        if preview {
+                            let mut file = tempfile::Builder::new()
+                                .suffix(if hdr { ".galleryproof.jpg" } else { ".tif" })
+                                .tempfile()
+                                .map_err(|e| e.to_string())?;
+                            file.write_all(&b).map_err(|e| e.to_string())?;
+                            return Ok((file.path().to_owned(), Some(file)));
+                        }
+                        let mut f = tempfile::NamedTempFile::new_in(p.parent().unwrap())
+                            .map_err(|x| x.to_string())?;
+                        f.write_all(&b).map_err(|x| x.to_string())?;
+                        for i in 1..10000 {
+                            let path = if copy_only {
+                                p.with_file_name(format!(
+                                    "{}-crop-{i}.tif",
+                                    p.file_stem().unwrap().to_string_lossy()
+                                ))
+                            } else {
+                                p.with_file_name(format!(
+                                    "{}-{e}-{l}-{i}.{extension}",
+                                    p.file_stem().unwrap().to_string_lossy()
+                                ))
+                            };
+                            if path.exists() {
+                                continue;
+                            }
+                            f.persist_noclobber(&path).map_err(|x| x.to_string())?;
+                            return Ok((path, None));
+                        }
+                        Err("文件名冲突".into())
+                    })()
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.busy = false;
+                match r {
+                    Ok((p, temp)) => {
+                        if format == 2 {
+                            s.msg = format!("原件副本 · {}", name(&p));
+                            cx.notify();
+                            return;
+                        }
+                        s.cropping = false;
+                        s.proof = temp;
+                        s.msg = if preview {
+                            if hdr {
+                                "HDR 色调映射预览 · 5× 亮度范围"
+                            } else {
+                                "显影预览"
+                            }
+                            .into()
+                        } else {
+                            format!("已保存到原目录 · {}", name(&p))
+                        };
+                        if s.result.is_none() || s.before {
+                            s.inspect.original = s
+                                .inspect
+                                .screen
+                                .clone()
+                                .or_else(|| s.cropped.clone())
+                                .or_else(|| s.preview.clone());
+                        }
+                        s.result = Some(p.clone());
+                        s.before = false;
+                        s.request(p, cx);
+                    }
+                    Err(e) => s.msg = e,
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn btn(&self, id: usize, label: String, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(id)
+            .rounded_xl()
+            .px_3()
+            .py_2()
+            .text_sm()
+            .cursor_pointer()
+            .bg(rgb(if on { self.inspect.tint(0xc5f4d8,100) } else { 0x263139 }))
+            .text_color(rgb(if on { 0x103528 } else { 0xe4ebf0 }))
+            .hover(|d| d.bg(rgb(0x547769)).text_color(rgb(0xffffff)))
+            .child(div().truncate().child(label))
+            .on_click(cx.listener(move |s, _, window, cx| {
+                window.focus(&s.focus);
+                if id!=950000017{s.lib.confirm=None}
+                if id!=950000009{s.lib.clear=false}
+                if s.busy {
+                    return;
+                }
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
+                    s.msg = "参数已修改，请重新预览".into();
+                }
+                match id {
+                    930_000_000..=930_000_099 => {
+                        let n = id - 930_000_000;
+                        match n {
+                            0 | 40 => {
+                                if s.ordinary != (n == 0) {
+                                    s.result = None;
+                                    s.proof = None;
+                                    s.before = true;
+                                    if let Some(p) = s.photos.get(s.index).cloned() {s.request(p,cx)}
+                                }
+ s.ordinary=n==0;
+                                s.output = false;
+                                s.cropping = false;
+                                s.update_crop(cx)
+                            }
+                            1 => {
+                                s.output = !s.output;
+                                s.cropping = false;
+                                s.update_crop(cx)
+                            }
+                            2 => s.edit.auto = !s.edit.auto,
+                            3 => s.edit.auto_wb = !s.edit.auto_wb,
+                            4 => s.edit.look = (s.edit.look + 1) % 6,
+                            5 => s.edit.profile = (s.edit.profile + 1) % (s.profiles.len() + 1),
+                            6 => s.pick(3, cx),
+                            7 => {
+                                if let Some(file) = s.edit.cube.take() {
+                                    s.cubes.retain(|v| *v != file);
+                                    s.store_library(false)
+                                }
+                            }
+                            33 => {
+                                let next = s.edit.cube.as_ref()
+                                    .and_then(|p| s.cubes.iter().position(|v| v == p))
+                                    .map_or(0, |i| i + 1);
+                                s.edit.cube = s.cubes.get(next).cloned()
+                            }
+                            8 => s.edit.skin = !s.edit.skin,
+                            9 => {
+                                s.edit.size = (s.edit.size + 1) % 4;
+                                for (_, im,screen) in s.cache.drain(..) {if let Some(im)=screen{cx.drop_image(im,None)}
+                                    cx.drop_image(im, None)
+                                }
+                                if let Some(p) = s.photos.get(s.index).cloned() {
+                                    s.proof = None;
+                                    s.result = None;
+                                    s.before = true;
+                                    s.request(p, cx)
+                                }
+                            }
+                            10 => s.edit.p3 = !s.edit.p3,
+                            11 => s.edit.exif = !s.edit.exif,
+                            12 => s.export(false, false, false, 1, cx),
+                            13 => s.export(false, false, false, 2, cx),
+                            14 => s.export(false, false, false, 3, cx),
+                            15 => s.pick(4, cx),
+                            16 => {
+                                let (e, _, looks) = &s.modes[s.engine];
+                                let l = &looks[s.look].0;
+                                s.msg =
+                                    editor::check(e, l, s.edit.logs.contains_key(l), s.target > 0)
+                                        .unwrap_or_else(|e| e.to_string());
+                                if e == "leica_llog" {
+                                    if let Some(p) = s.edit.logs.get(l) {
+                                        if let Err(err) = editor::library(p) {
+                                            s.msg = err.to_string()
+                                        }
+                                    }
+                                }
+                            }
+                            17 => {
+                                s.edit.grade=Default::default();s.edit.region=0;s.edit.local=local::DEFAULT;s.edit.zones=[0;3];s.edit.values = editor::Edit::default().values;
+                                s.edit.auto = false;
+                                s.edit.look = 0;
+                                s.edit.cube = None;
+                                s.edit.profile = 0;
+                                s.edit.skin = true;
+                                s.edit.auto_wb = false
+                            }
+                            18 => {
+                                s.edit.logs.remove(&s.modes[s.engine].2[s.look].0);
+                                s.store_library(true);
+                            }
+                            32 => s.fine = !s.fine,
+                            19 => s.view.actual(),
+                            74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。原生 HDR 请关闭叠加"}else{"保留原版胶片输出"}.into();}
+
+                            77=>s.edit.grade.channel=(s.edit.grade.channel+1)%4,
+                            78=>s.edit.grade.band=(s.edit.grade.band+1)%8,
+                            79=>s.edit.grade.curves[s.edit.grade.channel]=grading::ID,
+                            96=>s.edit.grade.hsl[s.edit.grade.band]=[0;3],
+                            80..=95=>{
+                                let g=&mut s.edit.grade;
+                                let (v,min)=if n<90{(&mut g.curves[g.channel][(n-80)/2],0)}else{(&mut g.hsl[g.band][(n-90)/2],-100)};
+                                let step=if s.fine{1}else{5};
+                                *v=(*v+if n%2==0{-step}else{step}).clamp(min,100);
+                            }
+                            75=>s.edit.linear_ev=!s.edit.linear_ev,
+                            60=>s.edit.region=(s.edit.region+1)%local::MODES.len(),
+                            61=>{s.edit.local=local::DEFAULT;s.edit.region=0;}
+                            62..=73=>{
+                                let i=(n-62)/2;
+                                let step=if s.fine{1}else{10};
+                                s.edit.local[i]=local::bounds(i,s.edit.local[i]+if n%2==0{-step}else{step});
+                            }
+                            50..=55=>{
+                                let v=&mut s.edit.zones[(n-50)/2];
+                                let step=if s.fine{1}else{10};
+                                *v=(*v+if n%2==0{-step}else{step}).clamp(-100,100);
+                            }
+                            20..=31 => {
+                                let i = (n - 20) / 2;
+                                let step = if i != 0 && s.fine { 1 } else { 10 };
+                                let delta = if n % 2 == 0 { -step } else { step };
+                                s.edit.values[i] = (s.edit.values[i] + delta).clamp(
+                                        if i == 0 { -400 } else { 0 },
+                                        [400, 200, 200, 100, 100, 100][i],
+                                    )
+                            }
+                            _ => (),
+                        }
+                    }
+                    0..=2 => s.pick(id, cx),
+                    3 => s.develop(false, false, false, cx),
+                    4 => {
+                        s.before = !s.before;
+                        let p = if s.before {
+                            s.photos.get(s.index)
+                        } else {
+                            s.result.as_ref()
+                        };
+                        if let Some(p) = p.cloned() {
+                            s.request(p, cx)
+                        }
+                    }
+                    940_000_016=>s.match_camera(true,cx),
+                    5 => s.source = (s.source + 1) % (s.profiles.len() + 1),
+                    6 => s.target = (s.target + 1) % (s.profiles.len() + 1),
+                    7 => s.tuning = !s.tuning,
+                    8 => s.settings = Default::default(),
+                    900_000_000 => s.develop(false, true, false, cx),
+                    900_000_001 => s.develop(true, true, false, cx),
+                    900_000_002 => s.develop(true, false, false, cx),
+                    910_000_000..=910_000_999 => {
+                        let n = id - 910_000_000;
+                        let row = &controls::options(&s.modes[s.engine].0, s.look)[n / 4];
+                        s.settings.adjust(row, [-10, -1, 1, 10][n % 4]);
+                    }
+                    9 => {
+                        if let Err(e) = s.toggle_favorite() {
+                            s.msg = format!("保存收藏失败 · {e}");
+                        }
+                    }
+                    999_999_998 => s.library_action(27,cx),
+                    999_999_999 => {
+                        s.favorites_only = !s.favorites_only;
+                        s.filter()
+                    }
+                    950_000_000..=959_999_999=>s.library_action(id-950_000_000,cx),
+                    940_000_000=>s.navigate(false,cx),
+                    940_000_001=>s.navigate(true,cx),
+                    940_000_002=>s.view.grid=!s.view.grid,
+                    940_000_003=>s.view.reset(),
+                    940_000_015 => s.refresh_monitor(window,true,cx),
+                    940_000_004 => s.inspect.split=!s.inspect.split,
+                    940_000_005 => {
+                        s.inspect.snapshot=s.inspect.screen.clone().or_else(||s.cropped.clone()).or_else(||s.preview.clone());
+                        s.inspect.split=true
+                    }
+                    940_000_006 => s.inspect.snapshot=None,
+                    940_000_007 => {s.inspect.mark=!s.inspect.mark;s.update_crop(cx)},
+                    940_000_008 => s.view.divider=0.5,
+                    #[cfg(windows)]
+                    940_000_009 => s.show_hdr(cx),
+                    940_000_013 => s.view.divider=(s.view.divider-0.05).max(0.),
+                    940_000_014 => s.view.divider=(s.view.divider+0.05).min(1.),
+                    940_000_010..=940_000_012=>{
+                     if let Some(&(crop,_))=s.analysis.as_ref().and_then(|a|a.choices.get(id-940_000_010)){
+                       s.inspect.snapshot=None;s.inspect.original=None;s.crop=crop;s.view.reset();s.update_crop(cx)
+                     }
+                    }
+                    920_000_000 if s.indexing=>s.library_action(11,cx),
+                    920_000_000 => s.classify(cx),
+                    920_000_001 => {
+                        s.cropping = !s.cropping;s.view.reset();
+                        if s.cropping {
+                            s.before = true;
+                            s.result = None;
+                            s.proof = None;
+                            if let Some(p) = s.photos.get(s.index).cloned() {
+                                s.request(p, cx)
+                            }
+                        } else {
+                            s.update_crop(cx)
+                        }
+                    }
+                    920_000_002 => s.develop(false, false, true, cx),
+                    920_000_010..=920_000_024 => {
+                        s.inspect.snapshot=None;s.inspect.original=None;s.crop.edit(id - 920_000_010);
+                        s.update_crop(cx)
+                    }
+                    10..=99 if s.engine == id - 10 => return,
+                    10..=99 => {
+                        s.settings = Default::default();
+                        s.engine = id - 10;
+                        s.look = 0
+                    }
+                    100..=999 => {
+                        s.look = id - 100;
+                        let options = controls::options(&s.modes[s.engine].0, s.look);
+                        s.settings.0.retain(|key, v| {
+                            options.iter().any(|o| {
+                                o["k"] == key.as_str()
+                                    && o["items"].as_array().is_none_or(|items| {
+                                        items.iter().any(|i| i[0] == v.as_str())
+                                    })
+                            })
+                        });
+                    }
+                    1_000_000_000 => s.pick(1, cx),
+                    1000.. => {
+                        s.lib.grid=false;
+                        if s.index == id - 1000 && s.preview.is_some() {
+                            return;
+                        }
+                        s.proof = None;
+                        s.index = id - 1000;
+                        s.result = None;
+                        s.before = false;
+                        s.load(cx)
+                    }
+                }
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
+                cx.notify()
+            }))
     }
 }
 impl Render for Gallery {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.inspect_preview(cx);
+        let (e, _, looks) = &self.modes[self.engine];
+        let j = e == "jtl";
+        let locked = !self.ordinary
+            && !j
+            && (self.source == 0 || (e.starts_with("leica_m") && self.target == 0));
+        let p = self.photos.get(self.index);
+        let movie = p.is_some_and(|p| metadata::video(p));
+        let section = |title: String| {
+            div()
+                .text_xs()
+                .text_color(rgb(0x9db5b4))
+                .px_2()
+                .py_3()
+                .child(title)
+        };
+        let listed = self.visible.len();
+        let favorite = p.is_some_and(|path| self.favorites.contains(path));
+        let left = div()
+            .flex()
+            .flex_col()
+            .w(px(214.))
+            .flex_shrink_0()
+            .bg(rgb(self.inspect.tint(0x121920, 5)))
+            .rounded_2xl()
+            .p_2()
+            .child(self.search.clone())
+            .child(
+                self.btn(
+                    950000000,
+                    if self.lib.grid {
+                        "返回查看"
+                    } else {
+                        "缩略图库"
+                    }
+                    .into(),
+                    self.lib.grid,
+                    cx,
+                ),
+            )
+            .child(self.btn(950000008, "智能索引与评图".into(), self.lib.ai, cx))
+            .child(
+                self.btn(
+                    920_000_000,
+                    if self.indexing {
+                        "识别中 · 点此停止"
+                    } else {
+                        "AI 分类与索引"
+                    }
+                    .into(),
+                    false,
+                    cx,
+                ),
+            )
+            .child(section(format!(
+                "{} / {listed}",
+                if self.favorites_only {
+                    "我的收藏"
+                } else {
+                    "本地图库"
+                }
+            )))
+            .child(
+                self.btn(
+                    999_999_999,
+                    if self.favorites_only {
+                        "显示全部"
+                    } else {
+                        "仅看收藏"
+                    }
+                    .into(),
+                    self.favorites_only,
+                    cx,
+                ),
+            )
+            .child(self.btn(
+                999_999_998,
+                if self.lib.minimum == 0 {
+                    "全部星级".into()
+                } else {
+                    format!("≥ {} 星", self.lib.minimum)
+                },
+                self.lib.minimum > 0,
+                cx,
+            ))
+            .child(
+                uniform_list(
+                    "photos",
+                    listed,
+                    cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|row| {
+                                let i = s.visible[row];
+                                let label = name(&s.photos[i]);
+                                let label = if s.favorites.contains(&s.photos[i]) {
+                                    format!("★ {label}")
+                                } else {
+                                    label
+                                };
+                                div()
+                                    .h(px(42.))
+                                    .child(s.btn(i + 1000, label, i == s.index, cx))
+                            })
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(self.listed_scroll.clone())
+                .flex_1()
+                .min_h_0(),
+            );
+        let mut right = div()
+            .id("controls")
+            .flex()
+            .flex_col()
+            .w(px(286.))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .bg(rgb(self.inspect.tint(0x121920, 5)))
+            .rounded_2xl()
+            .p_3();
+        let label = |n: usize| {
+            self.profiles
+                .get(n.wrapping_sub(1))
+                .map(name)
+                .unwrap_or("未选".into())
+        };
+        if p.is_some() {
+            right = right.child(
+                self.btn(
+                    920_000_001,
+                    if self.cropping {
+                        "完成裁剪"
+                    } else if self.crop != Default::default() {
+                        "调整裁剪 · 已应用"
+                    } else {
+                        "裁剪"
+                    }
+                    .into(),
+                    self.cropping,
+                    cx,
+                ),
+            );
+        }
+        let button = |i: usize, t: String, on: bool, cx: &mut Context<Self>| {
+            self.btn(930_000_000 + i, t, on, cx)
+        };
+        right = right
+            .child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(button(
+                        0,
+                        if self.ordinary {
+                            "普通编辑 ✓"
+                        } else {
+                            "普通编辑"
+                        }
+                        .into(),
+                        self.ordinary,
+                        cx,
+                    ))
+                    .child(button(40, "胶片显影".into(), !self.ordinary, cx)),
+            )
+            .child(button(
+                74,
+                if self.edit.post {
+                    "胶片后调色 · 开"
+                } else {
+                    "胶片后调色 · 关"
+                }
+                .into(),
+                self.edit.post,
+                cx,
+            ))
+            .child(button(
+                1,
+                if self.output {
+                    "返回编辑"
+                } else {
+                    "预览、输出与资源"
+                }
+                .into(),
+                self.output,
+                cx,
+            ));
+        if self.cropping {
+            let mut panel = div()
+                .id("crop-panel")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if let Some(a) = &self.analysis {
+                if !a.model_info.is_empty() {
+                    panel = panel.child(a.model_info.clone())
+                }
+                panel = panel.child(section(format!(
+                    "{} · 构图评分 {} / 100",
+                    if a.portrait {
+                        "人脸定位"
+                    } else if a.subject {
+                        "主体定位"
+                    } else {
+                        "边缘重心"
+                    },
+                    a.score(self.crop)
+                )));
+                panel = panel.child(div().text_sm().child(a.report(self.crop)));
+                for (i, (crop, score)) in a.choices.iter().enumerate() {
+                    panel = panel.child(self.btn(
+                        940_000_010 + i,
+                        format!(
+                            "推荐 {}    {}   ·   {} 分",
+                            i + 1,
+                            crop::RATIOS[crop.ratio].0,
+                            score
+                        ),
+                        *crop == self.crop,
+                        cx,
+                    ))
+                }
+            } else if self.analyzing {
+                panel = panel.child(section("正在分析构图…".into()))
+            }
+            let mut ratios = div().flex().flex_wrap().gap_1();
+            for (i, (label, _, _)) in crop::RATIOS.iter().enumerate() {
+                ratios = ratios.child(self.btn(
+                    920_000_010 + i,
+                    label.to_string(),
+                    i == self.crop.ratio,
+                    cx,
+                ))
+            }
+            panel = panel.child(section("比例".into())).child(ratios);
+            for (i, title) in [
+                format!("缩放 {:.2}×", 1. + self.crop.zoom as f32 / 100.),
+                format!("水平 {}", self.crop.x),
+                format!("垂直 {}", self.crop.y),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                panel = panel.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .py_2()
+                        .child(self.btn(920_000_018 + i * 2, "−".into(), false, cx))
+                        .child(title)
+                        .child(self.btn(920_000_019 + i * 2, "+".into(), false, cx)),
+                )
+            }
+            panel = panel.child(self.btn(920_000_024, "重置裁剪".into(), false, cx));
+            if p.is_some_and(|path| !film::raw(path)) {
+                panel = panel.child(self.btn(920_000_002, "保存裁剪副本".into(), true, cx))
+            }
+            right = right.child(panel);
+        } else if self.output || self.ordinary {
+            let a = &self.edit;
+            let mut panel = div()
+                .id("edit-options")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll();
+            if self.output {
+                panel = panel
+                    .child(section("预览长边 · 点击切换".into()))
+                    .child(button(
+                        9,
+                        ["快速 1024", "精细 2048", "高清 4096", "原尺寸"][a.size].into(),
+                        true,
+                        cx,
+                    ))
+                    .child(button(
+                        10,
+                        format!(
+                            "输出色域 · {} + ICC",
+                            if a.p3 { "Display P3" } else { "sRGB" }
+                        ),
+                        a.p3,
+                        cx,
+                    ))
+                    .child(button(11, "JPEG 继承 EXIF（含 GPS）".into(), a.exif, cx));
+                if p.is_some() {
+                    panel = panel.child(button(13, "保存原件副本".into(), false, cx));
+                    if !locked {
+                        panel = panel.child(button(12, "导出 JPEG · 98".into(), false, cx));
+                        if self.ordinary
+                            && p.is_some_and(|p| matches!(film::ext(p).as_str(), "jpg" | "jpeg"))
+                        {
+                            panel = panel.child(button(14, "重建原图 Ultra HDR".into(), false, cx))
+                        }
+                    }
+                }
+                panel = panel
+                    .child(section(self.modes[self.engine].1.clone()))
+                    .child(button(16, "检查当前风格资源".into(), false, cx));
+                if e == "leica_llog" {
+                    panel = panel.child(button(
+                        15,
+                        format!("{} · 导入 Cube / bin", looks[self.look].1),
+                        false,
+                        cx,
+                    ));
+                    if let Some(path) = a.logs.get(&looks[self.look].0) {
+                        panel = panel.child(button(18, format!("移除 {}", name(path)), true, cx))
+                    }
+                }
+            } else {
+                panel = panel
+                    .child(button(
+                        32,
+                        if self.fine {
+                            "调整步长 · 1%"
+                        } else {
+                            "调整步长 · 10%"
+                        }
+                        .into(),
+                        self.fine,
+                        cx,
+                    ))
+                    .child(button(
+                        75,
+                        if a.linear_ev {
+                            "曝光 · 线性 EV"
+                        } else {
+                            "曝光 · 旧版兼容"
+                        }
+                        .into(),
+                        a.linear_ev,
+                        cx,
+                    ))
+                    .child(button(2, "自动影调".into(), a.auto, cx))
+                    .child(button(
+                        3,
+                        if a.auto_wb {
+                            "RAW · 自动白平衡"
+                        } else {
+                            "RAW · 相机白平衡"
+                        }
+                        .into(),
+                        false,
+                        cx,
+                    ))
+                    .child(button(
+                        4,
+                        format!("影调 · {}", editor::LOOKS[a.look]),
+                        false,
+                        cx,
+                    ));
+                let g = &a.grade;
+                panel = panel.child(button(
+                    77,
+                    format!(
+                        "曲线 · {}",
+                        ["RGB 总曲线", "R 红", "G 绿", "B 蓝"][g.channel]
+                    ),
+                    g.curves[g.channel] != grading::ID,
+                    cx,
+                ));
+                let points = g.curves[g.channel];
+                let ink = [0xe4eee9, 0xff807b, 0x7ee6a5, 0x76b5ff][g.channel];
+                panel = panel.child(
+                    div().p_2().bg(rgb(0x151d24)).rounded_lg().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, win, _| {
+                                let w = f32::from(bounds.size.width).max(1.);
+                                let h = f32::from(bounds.size.height);
+                                let pos = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+                                for i in 1..4 {
+                                    let f = i as f32 / 4.;
+                                    win.paint_quad(fill(
+                                        Bounds::new(pos(w * f, 0.), size(px(1.), px(h))),
+                                        rgb(0x33414b),
+                                    ));
+                                    win.paint_quad(fill(
+                                        Bounds::new(pos(0., h * f), size(px(w), px(1.))),
+                                        rgb(0x33414b),
+                                    ));
+                                }
+                                let mut previous = h * (1. - points[0] as f32 / 100.);
+                                for i in 0..=w as usize {
+                                    let y = h * (1. - grading::curve(points, i as f32 / w));
+                                    win.paint_quad(fill(
+                                        Bounds::new(
+                                            pos(i as f32, y.min(previous)),
+                                            size(px(1.5), px((y - previous).abs() + 1.5)),
+                                        ),
+                                        rgb(ink),
+                                    ));
+                                    previous = y;
+                                }
+                                for (i, v) in points.iter().enumerate() {
+                                    win.paint_quad(fill(
+                                        Bounds::new(
+                                            pos(
+                                                w * i as f32 / 4. - 3.,
+                                                h * (1. - *v as f32 / 100.) - 3.,
+                                            ),
+                                            size(px(6.), px(6.)),
+                                        ),
+                                        rgb(ink),
+                                    ));
+                                }
+                            },
+                        )
+                        .w_full()
+                        .h(px(110.)),
+                    ),
+                );
+                for i in 0..8 {
+                    if i == 5 {
+                        panel = panel
+                            .child(button(79, "重置当前曲线".into(), false, cx))
+                            .child(button(
+                                78,
+                                format!("HSL · {}", grading::BANDS[g.band]),
+                                g.hsl[g.band] != [0; 3],
+                                cx,
+                            ));
+                    }
+                    let title = if i < 5 {
+                        format!("{}% → {}%", i * 25, g.curves[g.channel][i])
+                    } else {
+                        format!(
+                            "{} {:+}{}",
+                            ["色相", "饱和度", "明度"][i - 5],
+                            g.hsl[g.band][i - 5],
+                            if i == 5 { "°" } else { "%" }
+                        )
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(80 + i * 2, "−".into(), false, cx))
+                            .child(title)
+                            .child(button(81 + i * 2, "+".into(), false, cx)),
+                    );
+                }
+                panel = panel.child(button(96, "重置当前色段".into(), false, cx));
+                panel = panel.child(button(
+                    60,
+                    format!("蒙版 · {}", local::MODES[a.region]),
+                    a.region != 0,
+                    cx,
+                ));
+                for (i, title) in local::LABELS.iter().enumerate() {
+                    if i >= 3 && (!(1..=4).contains(&a.region) || (i == 3 && a.region >= 3)) {
+                        continue;
+                    }
+                    let v = if i == 0 {
+                        format!("{:+.2}", a.local[i] as f32 / 100.)
+                    } else {
+                        format!("{}%", a.local[i])
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(62 + i * 2, "−".into(), false, cx))
+                            .child(format!("{title} {v}"))
+                            .child(button(63 + i * 2, "+".into(), false, cx)),
+                    );
+                }
+                panel = panel.child(button(61, "重置局部调整".into(), false, cx));
+                for (i, title) in ["阴影", "中间调", "高光"].iter().enumerate() {
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(50 + i * 2, "−".into(), false, cx))
+                            .child(format!("{title} {:+}%", a.zones[i]))
+                            .child(button(51 + i * 2, "+".into(), false, cx)),
+                    );
+                }
+                for (i, title) in [
+                    "曝光 EV",
+                    "对比度",
+                    "饱和度",
+                    "日光权重",
+                    "DCP 强度",
+                    "LUT 强度",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if i == 3 {
+                        panel = panel.child(button(
+                            5,
+                            format!("外观 DCP · {}", label(a.profile)),
+                            a.profile > 0,
+                            cx,
+                        ))
+                    }
+                    if i == 5 {
+                        panel = panel.child(button(6, "导入 .cube".into(), false, cx));
+                        if !self.cubes.is_empty() {
+                            panel = panel.child(button(
+                                33,
+                                format!(
+                                    "LUT · {}",
+                                    a.cube.as_ref().map(name).unwrap_or("关闭".into())
+                                ),
+                                a.cube.is_some(),
+                                cx,
+                            ));
+                        }
+                        if a.cube.is_some() {
+                            panel = panel.child(button(7, "从列表移除当前 LUT".into(), false, cx))
+                        }
+                    }
+                    let val = if i == 0 {
+                        format!("{:.1}", a.values[i] as f32 / 100.)
+                    } else {
+                        format!("{}%", a.values[i])
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(20 + i * 2, "−".into(), false, cx))
+                            .child(format!("{title} {val}"))
+                            .child(button(21 + i * 2, "+".into(), false, cx)),
+                    )
+                }
+                panel = panel
+                    .child(button(8, "肤色保护".into(), a.skin, cx))
+                    .child(button(17, "重置普通编辑".into(), false, cx))
+            }
+            right = right.child(panel);
+        } else {
+            if !j {
+                right = right
+                    .child(section("安卓 AHD · DNG 自动校正".into()))
+                    .child(self.btn(940_000_016, "匹配机身".into(), false, cx))
+                    .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
+                    .child(self.btn(
+                        6,
+                        if e.starts_with("fuji") && self.target == 0 {
+                            "目标 · 富士原版内嵌校准".into()
+                        } else {
+                            format!("目标 DCP · {}", label(self.target))
+                        },
+                        false,
+                        cx,
+                    ))
+                    .child(
+                        self.btn(
+                            7,
+                            if self.tuning {
+                                "返回风格"
+                            } else {
+                                "显影参数"
+                            }
+                            .into(),
+                            self.tuning,
+                            cx,
+                        ),
+                    )
+            }
+            if self.tuning && !j {
+                let rows = controls::options(e, self.look);
+                let mut pane = div()
+                    .id(("params", self.engine))
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h_0();
+                let mut display = self.settings.clone();
+                for (i, o) in rows.iter().enumerate() {
+                    let value = display.adjust(o, 0);
+                    let id = 910_000_000 + i * 4;
+                    let mut row = div().flex().gap_1();
+                    let wide = o["items"].as_array().is_some_and(|v| v.len() > 12)
+                        || o["step"].is_number();
+                    for (offset, caption) in ["−10", "−", "+", "+10"].iter().enumerate() {
+                        if wide || offset == 1 || offset == 2 {
+                            row = row.child(self.btn(id + offset, caption.to_string(), false, cx))
+                        }
+                    }
+                    pane = pane.child(
+                        div()
+                            .py_2()
+                            .text_sm()
+                            .child(format!("{}   {}", o["t"].as_str().unwrap(), value))
+                            .child(row),
+                    );
+                }
+                right = right
+                    .child(self.btn(8, "重置参数".into(), false, cx))
+                    .child(pane);
+            } else {
+                right = right.child(section(format!("引擎  /  {}", self.modes[self.engine].1)));
+                let mut engines = div().flex().flex_wrap().gap_1();
+                for (i, m) in self.modes.iter().enumerate() {
+                    engines = engines.child(
+                        self.btn(
+                            i + 10,
+                            match m.0.as_str() {
+                                "jtl" => "JTL",
+                                "fuji_x100vi" => "X100VI",
+                                "hasselblad_x2d" => "哈苏 X2D",
+                                "fotufilm" => "FotuFilm",
+                                "arri_logc3" => "ARRI",
+                                "leica_llog" => "L-Log",
+                                "oppo_x9u_master" => "OPPO",
+                                "leica_m240p" => "M240",
+                                "leica_m10r" => "M10-R",
+                                "leica_m9" => "M9",
+                                _ => &m.1,
+                            }
+                            .to_string(),
+                            i == self.engine,
+                            cx,
+                        ),
+                    )
+                }
+                right = right
+                    .child(engines)
+                    .child(section(format!("胶片与风格    /    {}", looks.len())))
+                    .child(
+                        uniform_list(
+                            ("looks", self.engine),
+                            looks.len(),
+                            cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
+                                range
+                                    .map(|i| {
+                                        div().h(px(42.)).child(s.btn(
+                                            100 + i,
+                                            s.modes[s.engine].2[i].1.clone(),
+                                            i == s.look,
+                                            cx,
+                                        ))
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .flex_1()
+                        .min_h(px(48.)),
+                    );
+            }
+        }
+        let mut stage = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .justify_center()
+            .items_center()
+            .bg(rgb(0x0a1014))
+            .rounded_xl()
+            .overflow_hidden();
+        if movie {
+            stage = stage.child(self.btn(950000018, "▶ 使用系统播放器播放".into(), true, cx))
+        } else if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
+            stage = stage.child(
+                self.surface(
+                    self.inspect
+                        .marked
+                        .clone()
+                        .or_else(|| self.inspect.screen.clone())
+                        .unwrap_or_else(|| im.clone()),
+                    cx,
+                ),
+            )
+        } else if p.is_none() {
+            stage = stage.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_4()
+                    .child(div().text_2xl().child("从本地图库开始"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x9db5b4))
+                            .child("选择照片，或一次载入整个文件夹"),
+                    )
+                    .child(self.btn(1_000_000_000, "选择文件夹".into(), true, cx)),
+            )
+        } else if self.decoding {
+            stage = stage.child("正在生成预览…")
+        } else {
+            stage = stage.child("预览不可用")
+        }
+        let mut tools = div().flex().flex_wrap().gap_1().items_center();
+        if p.is_some() && !movie {
+            let profile = if self.inspect.managed.is_some() {
+                self.monitor_path
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or("ICC")
+            } else {
+                "sRGB 回退"
+            };
+            tools = tools.child(self.btn(940_000_015, format!("刷新 ICC · {profile}"), false, cx))
+        }
+        if movie {
+            tools = tools
+                .child(self.btn(940_000_000, "上一张".into(), false, cx))
+                .child(self.btn(940_000_001, "下一张".into(), false, cx));
+        }
+        if p.is_some() && !movie {
+            tools = tools
+                .child(self.btn(940_000_000, "上一张".into(), false, cx))
+                .child(self.btn(940_000_001, "下一张".into(), false, cx))
+                .child(self.btn(940_000_002, "网格".into(), self.view.grid, cx))
+                .child(self.btn(940_000_003, "适应".into(), false, cx))
+                .child(self.btn(940_000_004, "A/B 分屏".into(), self.inspect.split, cx))
+                .child(self.btn(
+                    940_000_005,
+                    "当前存为 A".into(),
+                    self.inspect.snapshot.is_some(),
+                    cx,
+                ))
+                .child(self.btn(940_000_006, "A 恢复原片".into(), false, cx))
+                .child(self.btn(940_000_007, "明暗警告".into(), self.inspect.mark, cx))
+                .when(!movie, |d| {
+                    d.child(self.btn(940_000_009, "Windows HDR".into(), false, cx))
+                })
+                .when(self.inspect.split, |d| {
+                    d.child(self.btn(940_000_013, "−".into(), false, cx))
+                        .child(self.btn(
+                            940_000_008,
+                            format!("A {:.0}% · 居中", 100. * self.view.divider),
+                            false,
+                            cx,
+                        ))
+                        .child(self.btn(940_000_014, "+".into(), false, cx))
+                })
+        }
+        if let Some(chart) = &self.histogram {
+            tools = tools.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_xs().child(self.inspect.stats.clone()))
+                    .child(img(chart.clone()).w(px(180.)).h(px(64.))),
+            )
+        }
+        if let Some(im) = &self.preview {
+            let dim = self.cropped.as_ref().unwrap_or(im).size(0);
+            tools = tools.child(self.btn(
+                930_000_019,
+                format!("{} × {} · {}", dim.width.0, dim.height.0, "1:1"),
+                self.view.active(),
+                cx,
+            ))
+        }
+        if p.is_some() && !locked && !self.busy && !movie {
+            tools = tools.child(
+                self.btn(
+                    900_000_000,
+                    if self.ordinary {
+                        "编辑预览"
+                    } else {
+                        "显影预览"
+                    }
+                    .into(),
+                    false,
+                    cx,
+                ),
+            );
+            if !self.ordinary && self.settings.hdr(e) {
+                tools = tools
+                    .child(self.btn(900_000_001, "HDR 预览".into(), false, cx))
+                    .child(self.btn(900_000_002, "导出 Ultra HDR".into(), true, cx))
+            }
+        }
+        let center = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(stage)
+            .child(
+                div().text_sm().truncate().child(
+                    p.and_then(|p| self.tags.get(p))
+                        .map(|t| t.2.clone())
+                        .unwrap_or_default(),
+                ),
+            )
+            .child(tools)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_sm()
+                    .text_color(rgb(0xb9cccc))
+                    .child(if p.is_some() {
+                        format!("{} / {}", self.index + 1, self.photos.len())
+                    } else {
+                        "".into()
+                    })
+                    .child(if self.ordinary {
+                        editor::LOOKS[self.edit.look].to_string()
+                    } else {
+                        looks[self.look].1.clone()
+                    })
+                    .child(
+                        if self.proof.is_some() && self.result.is_some() && !self.before {
+                            "预览"
+                        } else if self.result.is_some() && !self.before {
+                            "成片"
+                        } else {
+                            "原片"
+                        },
+                    ),
+            );
         let mut bar = div()
             .flex()
             .items_center()
-            .h(px(BAR))
-            .gap_3()
-            .px_5()
-            .text_color(rgb(0xefeaff))
-            .text_sm()
+            .gap_2()
             .child(
                 div()
-                    .text_color(rgb(0xc5b6ff))
-                    .child("GalleryAI   /   Studio"),
+                    .text_xl()
+                    .text_color(rgb(0xb7f1d2))
+                    .mr_4()
+                    .child("GalleryAI"),
+            )
+            .child(self.btn(0, "打开照片".into(), false, cx))
+            .child(self.btn(1, "文件夹".into(), false, cx))
+            .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx));
+        if p.is_some() {
+            bar = bar.child(
+                self.btn(
+                    9,
+                    if favorite {
+                        "★ 已收藏"
+                    } else {
+                        "☆ 收藏"
+                    }
+                    .into(),
+                    favorite,
+                    cx,
+                ),
             );
-        for (i, (name, action)) in [
-            ("图库", "library"),
-            ("智能索引", "ai"),
-            ("设置", "settings"),
-            ("切换外观", "theme"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            bar=bar.child(div().id(i).cursor_pointer().px_3().py_1().rounded_full().bg(rgb(0x363442)).hover(|s|s.bg(rgb(0x564b7e)))
- .on_click(cx.listener(move|this,_,_,_|{
- if let Some(web)=&this.web{
- let _=web.evaluate_script(&format!("window.dispatchEvent(new CustomEvent('gallery-command',{{detail:'{action}'}}))"));
- let _=web.focus();
- }
- })).child(name));
+        }
+        if self.result.is_some() {
+            bar = bar.child(
+                self.btn(
+                    4,
+                    if self.before {
+                        "查看成片"
+                    } else {
+                        "查看原片"
+                    }
+                    .into(),
+                    false,
+                    cx,
+                ),
+            )
+        }
+        bar = bar.child(div().flex_1());
+        if self.busy {
+            bar = bar.child("处理中…")
+        } else if movie || self.lib.grid {
+        } else if locked {
+            bar = bar.child("请选择所需 DCP")
+        } else if p.is_some() && !self.busy {
+            bar = bar.child(
+                self.btn(
+                    3,
+                    if self.ordinary {
+                        "保存 TIFF"
+                    } else {
+                        "显影并保存 TIFF"
+                    }
+                    .into(),
+                    true,
+                    cx,
+                ),
+            )
         }
         div()
+            .track_focus(&self.focus)
+            .on_drop(cx.listener(|s, files: &ExternalPaths, window, cx| {
+                window.focus(&s.focus);
+                s.scan(files.paths().to_vec(), false, cx);
+                cx.notify()
+            }))
+            .on_key_down(cx.listener(|s, event: &KeyDownEvent, w, cx| {
+                if !s.focus.is_focused(w) || s.busy {
+                    return;
+                }
+                match event.keystroke.key.as_str() {
+                    "escape" if s.lib.grid => s.lib.grid = false,
+                    "left" => s.navigate(false, cx),
+                    "right" => s.navigate(true, cx),
+                    "g" => s.view.grid = !s.view.grid,
+                    "escape" | "0" => s.view.reset(),
+                    "1" => s.view.actual(),
+                    _ => return,
+                }
+                cx.notify()
+            }))
             .size_full()
-            .bg(rgb(0x201e2a))
-            .text_color(rgb(0xeeeaff))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .bg(rgb(self.inspect.tint(0x0a1016, 3)))
+            .text_color(rgb(0xeaf1ee))
+            .font_family("Microsoft YaHei UI")
             .child(bar)
-            .child(self.error.clone())
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .min_h_0()
+                    .flex_1()
+                    .child(left)
+                    .when(self.lib.grid, |d| d.child(self.grid_ui(cx)))
+                    .when(!self.lib.grid, |d| d.child(center))
+                    .when(!self.lib.grid && self.lib.ai, |d| d.child(self.ai_ui(cx)))
+                    .when(!self.lib.grid && !self.lib.ai && !movie, |d| d.child(right)),
+            )
+            .child(
+                div()
+                    .truncate()
+                    .text_sm()
+                    .text_color(rgb(0x9db5b4))
+                    .child(self.msg.clone()),
+            )
+            .child(
+                div()
+                    .id("credit")
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(rgb(self.inspect.tint(0xc5f4d8, 100)))
+                    .child("Jiangtherapee-to-Leica 1.3.4 ↗ · 姜尧耕 · 仅限非商业使用")
+                    .on_click(|_, _, cx| {
+                        cx.open_url("https://github.com/y-g-jiang/Jiangtherapee-To-Leica")
+                    }),
+            )
     }
 }
 fn main() {
-    // GPUI 0.2.2 uses a topmost DirectComposition target above child HWNDs.
-    // Use its HWND swap chain so WebView2 can occupy the area below the toolbar.
-    // SAFETY: Windows only, before starting the HTTP server or GPUI threads.
-    #[cfg(target_os = "windows")]
-    unsafe {
-        std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1");
-    }
-
-    let error = match Server::http(HOST) {
-        Ok(server) => {
-            std::thread::spawn(move || serve(server));
-            String::new()
-        }
-        Err(_) => "请关闭已运行的 GalleryAI 或释放本机端口 48263。".to_string(),
-    };
-    Application::new().run(move |cx: &mut App| {
+    Application::new().run(|cx| {
+        search_input::bind(cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
                 cx.quit()
             }
         })
         .detach();
-        let bounds = Bounds::centered(None, size(px(1220.), px(800.)), cx);
         cx.open_window(
             WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(860.), px(620.))),
+                window_min_size: Some(size(px(920.), px(640.))),
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1220.), px(820.)),
+                    cx,
+                ))),
                 ..Default::default()
             },
-            move |window, cx| {
-                window.set_window_title("GalleryAI · 智能相册");
-                cx.new(move |cx: &mut Context<Gallery>| {
-                    if !error.is_empty() {
-                        return Gallery { web: None, error };
-                    }
-                    let data = std::env::var_os("LOCALAPPDATA").map(|d| {
-                        std::path::PathBuf::from(d)
-                            .join("GalleryAI")
-                            .join("WebView")
-                    });
-                    let mut context = WebContext::new(data);
-                    let view = WebViewBuilder::new_with_web_context(&mut context)
-                        .with_bounds(rect(window))
-                        .with_url(URL)
-                        .with_navigation_handler(|url| {
-                            url.starts_with(URL) || url.starts_with("blob:http://127.0.0.1:48263/")
-                        })
-                        .build_as_child(window);
-                    cx.observe_window_bounds(window, |this, window, _| {
-                        if let Some(web) = &this.web {
-                            let _ = web.set_bounds(rect(window));
-                        }
-                    })
-                    .detach();
-                    match view {
-                        Ok(web) => Gallery {
-                            web: Some(web),
-                            error: String::new(),
-                        },
-                        Err(e) => Gallery {
-                            web: None,
-                            error: format!("请检查 Microsoft Edge WebView2 运行时。{e}"),
-                        },
-                    }
+            |window, cx| {
+                cx.new(|cx| {
+                    let mut gallery = Gallery::new(cx);
+                    gallery.refresh_monitor(window, false, cx);
+                    cx.observe_window_bounds(window, |s, w, cx| s.refresh_monitor(w, false, cx))
+                        .detach();
+                    gallery
                 })
             },
         )
-        .expect("window creation failed");
+        .unwrap();
         cx.activate(true);
-    });
+    })
 }

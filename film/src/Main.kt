@@ -58,7 +58,7 @@ private fun develop(input:DataInputStream,output:DataOutputStream,framed:Boolean
  val level=info[8].toInt().coerceIn(0,3)
  session.chromaDenoiseRadius=if(edge) 0 else level
  session.oppoKernel=info[9].toInt().coerceIn(0,1)
- session.prepareDesktop(w,h,cam,floatArrayOf(info[2],info[3],info[4],info[3]),info[5],info[6])
+ session.prepareDesktop(w,h,cam,floatArrayOf(info[2],info[3],info[4],info[3]),info[5],info[6],info.getOrNull(15)?.toInt() ?: 1500)
  val wantHdr=info.getOrNull(10)==1f
  var map:ByteArray?=null
  val sink:((ByteArray,Int,Int)->Unit)?=if(wantHdr){
@@ -71,8 +71,8 @@ private fun develop(input:DataInputStream,output:DataOutputStream,framed:Boolean
  val image=try{session.renderSelected(ctx,engine,look,config,gainSink=sink)}finally{session.close()}
  if(edge) EdgeChroma.apply(image,w,h,level)
  val fp=info.getOrNull(12)==1f
- // Only SDR float clients requesting native gamut receive a trailing gamut byte.
- val native=fp && !wantHdr && info.getOrNull(14)==1f
+ // Float clients requesting native gamut receive a trailing gamut byte.
+ val native=fp && info.getOrNull(14)==1f
  val delta=if(wantHdr)checkNotNull(map) else null
  if(framed) output.writeInt(w*h*(if(fp)12 else 4)+(delta?.size?:0)+(if(native) 1 else 0))
  val pixels=image.pixels

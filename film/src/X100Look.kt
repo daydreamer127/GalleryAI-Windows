@@ -70,7 +70,7 @@ class X100Look(
         )
 
 
-        internal fun decode(bytes: ByteArray, name: String, mapping: LeicaM240Look.AdobeMapping): X100Look {
+        internal fun decode(bytes: ByteArray, name: String, mapping: LeicaM240Look.AdobeMapping?): X100Look {
             val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             val magic = ByteArray(8)
             buf.get(magic)
@@ -95,12 +95,20 @@ class X100Look(
             val hgAll = readFloats(buf, hgLen)
 
             require(version in 1..2)
-            val hd = mapping.hueDivisions
-            val sd = mapping.satDivisions
-            val t1 = mapping.illuminant1Kelvin
-            val t2 = mapping.illuminant2Kelvin
-            val tb1 = mapping.hueSat1
-            val tb2 = mapping.hueSat2
+            require(mapping != null || version == 1 && buf.remaining() >= 16) {
+                "富士机身文件未附校准数据，请安装原版资源或选择目标 DCP"
+            }
+            val hd = mapping?.hueDivisions ?: buf.int
+            val sd = mapping?.satDivisions ?: buf.int
+            val t1 = mapping?.illuminant1Kelvin ?: buf.float
+            val t2 = mapping?.illuminant2Kelvin ?: buf.float
+            require(hd in 1..65536 && sd in 2..65536 && t1.isFinite() && t2.isFinite() && t1 > 0 && t2 > 0)
+            if (mapping == null) require(buf.remaining().toLong() == hd.toLong() * sd * 24) {
+                "富士双光源校准数据长度异常"
+            }
+            val tb1 = mapping?.hueSat1 ?: readFloats(buf, hd * sd * 3)
+            val tb2 = mapping?.hueSat2 ?: readFloats(buf, hd * sd * 3)
+            require(tb1.all { it.isFinite() } && tb2.all { it.isFinite() })
 
             val gmodIdentity = gm.take(9).all { it == 0f } && gm.drop(9).all { it == 256f }
             val hasHg = hgAll[0] != 0f

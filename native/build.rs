@@ -1,21 +1,23 @@
-use std::{env, fs, path::Path};
-fn collect(root: &Path, path: &Path, out: &mut String) {
-    for file in fs::read_dir(path).unwrap() {
-        let p = file.unwrap().path();
-        if p.is_dir() {
-            collect(root, &p, out);
-            continue;
-        }
-        let key = p
-            .strip_prefix(root)
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .replace('\\', "/");
-        out.push_str(&format!("\"/{key}\"=>Some(include_bytes!({:?})),\n", p));
-    }
-}
+use std::{env, path::Path};
 fn main() {
+    if env::var("TARGET").unwrap().contains("windows") {
+        println!("cargo:rerun-if-changed=display.cpp");
+        let mut build = cc::Build::new();
+        if env::var("TARGET").unwrap().ends_with("windows-gnu")
+            && env::var("HOST").unwrap().contains("linux")
+        {
+            build.flag("--target=x86_64-w64-windows-gnu");
+        }
+        build
+            .cpp(true)
+            .cpp_link_stdlib(None)
+            .flag_if_supported("-fno-exceptions")
+            .file("display.cpp")
+            .compile("gallery_display");
+        for name in ["d3d11", "d3dcompiler", "mscms", "gdi32", "user32"] {
+            println!("cargo:rustc-link-lib={name}");
+        }
+    }
     println!("cargo:rerun-if-changed=gallery.manifest");
     println!("cargo:rerun-if-changed=gallery.rc");
     if env::var("TARGET").unwrap() == "x86_64-pc-windows-gnu" {
@@ -36,17 +38,4 @@ fn main() {
             env::var("CARGO_MANIFEST_DIR").unwrap()
         );
     }
-
-    println!("cargo:rerun-if-changed=../dist");
-    let root = Path::new("../dist")
-        .canonicalize()
-        .expect("run npm run build first");
-    let mut out = "fn asset(key:&str)->Option<&'static [u8]>{match key {".to_string();
-    collect(&root, &root, &mut out);
-    out.push_str("_=>None}}");
-    fs::write(
-        Path::new(&env::var("OUT_DIR").unwrap()).join("assets.rs"),
-        out,
-    )
-    .unwrap();
 }

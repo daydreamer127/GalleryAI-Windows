@@ -37,8 +37,11 @@ try:
    # Calibration fixtures exercise the mapping, not a camera color match.
    first=Path('data/dcp/xiaomi14u_wide.dcp').read_bytes()
    second=Path('data/dcp/oppo_x9u_wide.dcp').read_bytes()
-   try:job(e,s);raise AssertionError('missing DCP accepted')
-   except ValueError as err:assert 'DCP' in str(err)
+   if e.startswith('fuji_') and Path('data/film/x100vi_'+s+'.bin').read_bytes()[8:12]==bytes([1,0,0,0]):
+    job(e,s)
+   else:
+    try:job(e,s);raise AssertionError('missing DCP accepted')
+    except ValueError as err:assert 'DCP' in str(err)
    data,ms=job(e,s,target=first)
    if s in ('standard','provia'):
     assert data!=job(e,s,target=second)[0]

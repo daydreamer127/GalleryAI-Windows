@@ -2,10 +2,6 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if (Test-Path out) { throw "Move your previous out directory before building to avoid mixing local resources." }
 if (!$env:JAVA_HOME) { throw "Set JAVA_HOME to JDK 21" }
-npm.cmd ci
-if ($LASTEXITCODE) { throw "npm ci failed" }
-npm.cmd run build
-if ($LASTEXITCODE) { throw "Vite build failed" }
 Push-Location native
 try {
     cargo build --locked --release --target x86_64-pc-windows-msvc
@@ -31,3 +27,20 @@ if (!(Test-Path out/film/runtime)) {
     & "$env:JAVA_HOME/bin/jlink.exe" --add-modules java.base,java.logging,java.desktop,jdk.unsupported,jdk.charsets --output out/film/runtime
     if ($LASTEXITCODE) { throw "jlink failed" }
 }
+python ai/runtime.py out/film/ort.jar
+if ($LASTEXITCODE) { throw "ONNX Runtime packaging failed" }
+kotlinc.bat -jvm-target 21 -cp out/film/ort.jar ai/Classifier.kt -d out/film/classifier.jar
+if ($LASTEXITCODE) { throw "AI classification build failed" }
+Copy-Item public/mobilenet.onnx out/film/
+python ai/prepare_models.py out/film
+if ($LASTEXITCODE) { throw "Bundled AI model verification failed" }
+Copy-Item ai/licenses out/licenses/ai -Recurse -Force
+python ai/install_media.py out/media
+if ($LASTEXITCODE) { throw "Media runtime installation failed" }
+Push-Location out/media
+try {
+    " " | .\python.exe -I media.py ocr
+    if ($LASTEXITCODE) { throw "OCR initialization failed" }
+    .\python.exe -I -c "import pillow_heif, PIL._avif, PIL.ImageCms"
+    if ($LASTEXITCODE) { throw "Codec initialization failed" }
+} finally { Pop-Location }
