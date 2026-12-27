@@ -131,6 +131,6 @@ Windows x64 原生窗口。仅提供 JTL 集成包。无需 WebView2、Node.js �
 
 ## 构建
 
-Windows x64 使用 Rust MSVC、Visual Studio C++ 工具、JDK 21、Kotlin 编译器和 Python 3.11+ 执行 build.ps1。可选数据与独立 JTL 程序另行按许可安装。Linux 交叉编译使用 native/prepare.py 修补 GPUI 0.2.2 的着色器路径，Cargo 通过 patch.crates-io.gpui.path 指向修补目录，使用 x86_64-pc-windows-gnu 目标。保留 shaders 目录。第三方文件见 NOTICE.md 和 film/GalleryAI-NOTICE。
+Windows x64 使用 Rust MSVC、Visual Studio C++ 工具、JDK 21、Kotlin 编译器和 Python 3.11+ 执行 build.ps1。构建前用 python -m pip install numpy h5py onnx==1.17.0 安装模型转换依赖，构建脚本会下载、转换并校验两个模型。可选数据与独立 JTL 程序另行按许可安装。Linux 交叉编译使用 native/prepare.py 配置 GPUI 0.2.2 从程序目录加载 HLSL，并以 D3D 三级优化编译，Cargo 通过 patch.crates-io.gpui.path 指向修补目录，使用 x86_64-pc-windows-gnu 目标。保留 shaders 目录。第三方文件见 NOTICE.md 和 film/GalleryAI-NOTICE。
 
 富士原版校准需要 Android GalleryAI 6.0 vc302 的 20 个 film/x100vi_*.bin，已在本地集成包内提供。自行构建可在有使用权限时运行 python film/prepare_assets.py 路径.apk 并复制其中的 x100vi_*.bin 到 out/film/data/film/。源码附带的 AnyCam v2 文件未嵌入校准表，需选择目标 DCP。缺少校准时会报错。

@@ -32,6 +32,9 @@ if ($LASTEXITCODE) { throw "ONNX Runtime packaging failed" }
 kotlinc.bat -jvm-target 21 -cp out/film/ort.jar ai/Classifier.kt -d out/film/classifier.jar
 if ($LASTEXITCODE) { throw "AI classification build failed" }
 Copy-Item public/mobilenet.onnx out/film/
+python ai/prepare_models.py out/film
+if ($LASTEXITCODE) { throw "Bundled AI model verification failed" }
+Copy-Item ai/licenses out/licenses/ai -Recurse -Force
 python ai/install_media.py out/media
 if ($LASTEXITCODE) { throw "Media runtime installation failed" }
 Push-Location out/media
