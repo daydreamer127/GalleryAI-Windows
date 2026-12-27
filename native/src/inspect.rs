@@ -86,7 +86,12 @@ impl Inspect {
         let mut result = 0;
         for shift in [0, 8, 16] {
             let c = (neutral >> shift) & 255;
-            let accent = (self.accent >> shift) & 255;
+            // Keep photo-derived tints on the blue/violet side even for foliage.
+            let accent = match shift {
+                0 => 255,
+                8 => ((self.accent >> 8) & 255).min(170),
+                _ => (self.accent >> 16) & 255,
+            };
             result |= ((c * (100 - percent) + accent * percent) / 100) << shift
         }
         result

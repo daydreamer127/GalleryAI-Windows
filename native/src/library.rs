@@ -657,6 +657,7 @@ impl Gallery {
                                     s.thumbnail(i, cx)
                                 }
                                 let selected = s.lib.selected.contains(&i);
+                                let t = s.theme;
                                 let mut cell = div()
                                     .id(("media", i))
                                     .flex_1()
@@ -667,8 +668,8 @@ impl Gallery {
                                     .rounded_lg()
                                     .cursor_pointer()
                                     .overflow_hidden()
-                                    .bg(rgb(if selected { 0x376951 } else { 0x19232b }))
-                                    .hover(|d| d.bg(rgb(0x34505a)))
+                                    .bg(rgb(if selected { t.selected } else { t.panel }))
+                                    .hover(move |d| d.bg(rgb(t.hover)))
                                     .on_click(cx.listener(move |s, _, window, cx| {
                                         if !s.busy {
                                             window.focus(&s.focus);
@@ -733,7 +734,7 @@ impl Gallery {
             .w(px(304.))
             .flex_shrink_0()
             .overflow_y_scroll()
-            .bg(rgb(0x182128))
+            .bg(rgb(self.theme.panel))
             .rounded_2xl()
             .p_3()
             .text_sm();

@@ -13,6 +13,7 @@ mod history;
 mod inspect;
 mod intelligence;
 mod jtl;
+mod theme;
 mod library;
 mod local;
 mod metadata;
@@ -22,6 +23,7 @@ mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
+    theme: theme::Theme,
     monitor_path: String,
     monitor_epoch: u64,
     inspect: inspect::Inspect,
@@ -169,6 +171,7 @@ impl Gallery {
             true,
         );
         Self {
+            theme: theme::Theme::load(),
             monitor_path: String::new(),
             monitor_epoch: 0,
             lib: library::Library::new(cx),
@@ -856,6 +859,7 @@ impl Gallery {
         .detach()
     }
     fn btn(&self, id: usize, label: String, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
         div()
             .id(id)
             .rounded_xl()
@@ -863,9 +867,9 @@ impl Gallery {
             .py_2()
             .text_sm()
             .cursor_pointer()
-            .bg(rgb(if on { self.inspect.tint(0xc5f4d8,100) } else { 0x263139 }))
-            .text_color(rgb(if on { 0x103528 } else { 0xe4ebf0 }))
-            .hover(|d| d.bg(rgb(0x547769)).text_color(rgb(0xffffff)))
+            .bg(rgb(if on { self.inspect.tint(t.accent, 15) } else { t.button }))
+            .text_color(rgb(if on { t.on_accent } else { t.text }))
+            .hover(move |d| d.bg(rgb(t.hover)).text_color(rgb(t.text)))
             .child(div().truncate().child(label))
             .on_click(cx.listener(move |s, _, window, cx| {
                 window.focus(&s.focus);
@@ -878,6 +882,11 @@ impl Gallery {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
+                    940_000_017 => {
+                        if let Err(err) = s.theme.toggle() {
+                            s.msg = format!("主题已切换，保存失败 · {err}");
+                        }
+                    }
                     930_000_000..=930_000_099 => {
                         let n = id - 930_000_000;
                         match n {
@@ -1117,6 +1126,7 @@ impl Gallery {
 }
 impl Render for Gallery {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
         self.inspect_preview(cx);
         let (e, _, looks) = &self.modes[self.engine];
         let j = e == "jtl";
@@ -1128,7 +1138,7 @@ impl Render for Gallery {
         let section = |title: String| {
             div()
                 .text_xs()
-                .text_color(rgb(0x9db5b4))
+                .text_color(rgb(t.muted))
                 .px_2()
                 .py_3()
                 .child(title)
@@ -1140,7 +1150,7 @@ impl Render for Gallery {
             .flex_col()
             .w(px(214.))
             .flex_shrink_0()
-            .bg(rgb(self.inspect.tint(0x121920, 5)))
+            .bg(rgb(self.inspect.tint(t.panel, 5)))
             .rounded_2xl()
             .p_2()
             .child(self.search.clone())
@@ -1234,7 +1244,7 @@ impl Render for Gallery {
             .w(px(286.))
             .flex_shrink_0()
             .overflow_hidden()
-            .bg(rgb(self.inspect.tint(0x121920, 5)))
+            .bg(rgb(self.inspect.tint(t.panel, 5)))
             .rounded_2xl()
             .p_3();
         let label = |n: usize| {
@@ -1479,9 +1489,9 @@ impl Render for Gallery {
                     cx,
                 ));
                 let points = g.curves[g.channel];
-                let ink = [0xe4eee9, 0xff807b, 0x7ee6a5, 0x76b5ff][g.channel];
+                let ink = (if t.light { [t.text, 0xb31c37, 0x8b3baa, 0x2154c0] } else { [t.text, 0xff807b, 0xe2a2ff, 0x76b5ff] })[g.channel];
                 panel = panel.child(
-                    div().p_2().bg(rgb(0x151d24)).rounded_lg().child(
+                    div().p_2().bg(rgb(t.panel)).rounded_lg().child(
                         canvas(
                             |_, _, _| (),
                             move |bounds, _, win, _| {
@@ -1492,11 +1502,11 @@ impl Render for Gallery {
                                     let f = i as f32 / 4.;
                                     win.paint_quad(fill(
                                         Bounds::new(pos(w * f, 0.), size(px(1.), px(h))),
-                                        rgb(0x33414b),
+                                        rgb(t.line),
                                     ));
                                     win.paint_quad(fill(
                                         Bounds::new(pos(0., h * f), size(px(w), px(1.))),
-                                        rgb(0x33414b),
+                                        rgb(t.line),
                                     ));
                                 }
                                 let mut previous = h * (1. - points[0] as f32 / 100.);
@@ -1775,7 +1785,7 @@ impl Render for Gallery {
             .flex()
             .justify_center()
             .items_center()
-            .bg(rgb(0x0a1014))
+            .bg(rgb(t.stage))
             .rounded_xl()
             .overflow_hidden();
         if movie {
@@ -1802,7 +1812,7 @@ impl Render for Gallery {
                     .child(
                         div()
                             .text_sm()
-                            .text_color(rgb(0x9db5b4))
+                            .text_color(rgb(t.muted))
                             .child("选择照片，或一次载入整个文件夹"),
                     )
                     .child(self.btn(1_000_000_000, "选择文件夹".into(), true, cx)),
@@ -1916,7 +1926,7 @@ impl Render for Gallery {
                     .flex()
                     .justify_between()
                     .text_sm()
-                    .text_color(rgb(0xb9cccc))
+                    .text_color(rgb(t.muted))
                     .child(if p.is_some() {
                         format!("{} / {}", self.index + 1, self.photos.len())
                     } else {
@@ -1944,10 +1954,11 @@ impl Render for Gallery {
             .child(
                 div()
                     .text_xl()
-                    .text_color(rgb(0xb7f1d2))
+                    .text_color(rgb(t.accent))
                     .mr_4()
                     .child("GalleryAI"),
             )
+            .child(self.btn(940_000_017, if t.light { "切换暗色" } else { "切换亮色" }.into(), false, cx))
             .child(self.btn(0, "打开照片".into(), false, cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx));
@@ -2029,8 +2040,8 @@ impl Render for Gallery {
             .flex_col()
             .gap_3()
             .p_4()
-            .bg(rgb(self.inspect.tint(0x0a1016, 3)))
-            .text_color(rgb(0xeaf1ee))
+            .bg(rgb(self.inspect.tint(t.background, 3)))
+            .text_color(rgb(t.text))
             .font_family("Microsoft YaHei UI")
             .child(bar)
             .child(
@@ -2049,7 +2060,7 @@ impl Render for Gallery {
                 div()
                     .truncate()
                     .text_sm()
-                    .text_color(rgb(0x9db5b4))
+                    .text_color(rgb(t.muted))
                     .child(self.msg.clone()),
             )
             .child(
@@ -2057,7 +2068,7 @@ impl Render for Gallery {
                     .id("credit")
                     .cursor_pointer()
                     .text_sm()
-                    .text_color(rgb(self.inspect.tint(0xc5f4d8, 100)))
+                    .text_color(rgb(self.inspect.tint(t.accent, 15)))
                     .child("Jiangtherapee-to-Leica 1.3.4 ↗ · 姜尧耕 · 仅限非商业使用")
                     .on_click(|_, _, cx| {
                         cx.open_url("https://github.com/y-g-jiang/Jiangtherapee-To-Leica")

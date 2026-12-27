@@ -116,6 +116,11 @@ impl Edit {
         crop: Crop,
         preview: bool,
     ) -> Result<DynamicImage> {
+        let im = self.decode_input(path)?;
+        self.grade(im, dcp, crop, preview)
+    }
+
+    pub fn decode_input(&self, path: &Path) -> Result<DynamicImage> {
         let im = if film::raw(path) {
             let b = film::decode_file(path, if self.auto_wb { "auto" } else { "camera" }, true)?;
             if b.len() < 24 || &b[..4] != b"RAW1" {
@@ -144,7 +149,7 @@ impl Edit {
         } else {
             crate::crop::working(path, self.p3)?
         };
-        self.grade(im, dcp, crop, preview)
+        Ok(im)
     }
     pub fn grade(
         &self,
@@ -439,7 +444,10 @@ pub fn jpeg_profile(
 pub fn check(e: &str, l: &str, custom: bool, target: bool) -> Result<String> {
     let root = std::env::current_exe()?.with_file_name("film").join("data");
     let mut files: Vec<String> = match e {
-        "jtl" => vec!["../../JTL-1.3.4/Jiangtherapee-to-Leica-1.3.4-Windows-x64.exe".into()],
+        "jtl" => {
+            crate::jtl::check(l)?;
+            return Ok("JTL 运行库与当前风格已找到".into());
+        }
         "fuji_x100vi" => vec![format!("film/x100vi_{l}.bin")],
         "fotufilm" => vec!["film/fotufilm/fotufilm.bin".into()],
         "hasselblad_x2d" => vec!["film/anycam/hasselblad_x2d.bin".into()],

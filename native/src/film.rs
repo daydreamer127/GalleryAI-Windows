@@ -188,14 +188,20 @@ pub fn render(
         }
     };
     if e == "jtl" {
-        let result = if matches!(ext(p).as_str(), "avif" | "gif" | "heif" | "heic") {
+        // JTL 1.3.4 does not recognize the generic .raw suffix. Keep native
+        // camera extensions intact for its own spectral pipeline.
+        let result = if ext(p) == "raw" {
+            let temp = tempfile::Builder::new().suffix(".tif").tempfile()?;
+            crate::editor::Edit::default().decode_input(p)?.save(temp.path())?;
+            crate::jtl::render(temp.path(), &format!("{l}/tif/tif"))?
+        } else if matches!(ext(p).as_str(), "avif" | "gif" | "heif" | "heic" | "bmp") {
             let temp = tempfile::Builder::new().suffix(".png").tempfile()?;
             crate::crop::oriented(p)?.save(temp.path())?;
             crate::jtl::render(temp.path(), &format!("{l}/png/tif"))?
         } else {
             crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?
         };
-        if preview && !edit.post && !wide && crop == Default::default() {
+        if (preview || !jpeg) && !edit.post && !wide && crop == Default::default() {
             return Ok(result);
         }
         return finish(image::load_from_memory(&result)?, false);
