@@ -26,7 +26,7 @@ impl Gallery {
             "path":path,"crop":[c.ratio,c.zoom,c.x,c.y],"ordinary":self.ordinary,
             "engine":mode.0,"look":mode.2[self.look].0,"settings":self.settings.0,
             "source":get(self.source),"target":get(self.target),"profile":get(a.profile),
-            "curves":a.grade.curves,"hsl":a.grade.hsl,"raw_mode":a.raw_mode,"post":a.post,"linear_ev":a.linear_ev,"local":a.local,"region":a.region,"zones":a.zones,"values":a.values,"tone":a.look,"auto":a.auto,"wb":a.auto_wb,"skin":a.skin,"cube":a.cube
+            "curves":a.grade.curves,"hsl":a.grade.hsl,"post":a.post,"linear_ev":a.linear_ev,"local":a.local,"region":a.region,"zones":a.zones,"values":a.values,"tone":a.look,"auto":a.auto,"wb":a.auto_wb,"skin":a.skin,"cube":a.cube
         });
         let result = (|| -> std::io::Result<()> {
             let dir = file.parent().unwrap();
@@ -107,7 +107,6 @@ impl Gallery {
         self.target = resolve("target");
         self.edit.profile = resolve("profile");
         let a = &mut self.edit;
-        a.raw_mode = data["raw_mode"].as_u64().filter(|n| *n < 3).unwrap_or(0) as usize;
         if let Ok(v) = serde_json::from_value::<[[i32; 5]; 4]>(data["curves"].clone()) {
             a.grade.curves = v.map(|row| row.map(|v| v.clamp(0, 100)));
         }

@@ -24,6 +24,31 @@ fn read(name: &str) -> Value {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
+fn builtin(i: usize) -> Option<PathBuf> {
+    let file = std::env::current_exe()
+        .ok()?
+        .with_file_name("film")
+        .join(["nima.onnx", "u2netp.onnx"][i]);
+    file.is_file().then_some(file)
+}
+fn resolve_models(mut overrides: [Option<PathBuf>; 2]) -> [Option<PathBuf>; 2] {
+    std::array::from_fn(|i| {
+        overrides[i]
+            .take()
+            .filter(|p| p.is_file())
+            .or_else(|| builtin(i))
+    })
+}
+pub fn save_models(models: &[Option<PathBuf>; 2]) -> std::io::Result<()> {
+    let overrides: [Option<PathBuf>; 2] = std::array::from_fn(|i| {
+        if models[i] == builtin(i) {
+            None
+        } else {
+            models[i].clone()
+        }
+    });
+    store("models.json", &json!(overrides))
+}
 pub struct Library {
     pub ratings: HashMap<PathBuf, u8>,
     pub minimum: u8,
@@ -67,7 +92,7 @@ impl Library {
             epoch: 0,
             stop: Default::default(),
             clear: false,
-            models: serde_json::from_value(read("models.json")).unwrap_or_default(),
+            models: resolve_models(serde_json::from_value(read("models.json")).unwrap_or_default()),
             endpoint: search_input::field(cx, "完整 API 地址"),
             model: search_input::field(cx, "视觉模型名称"),
             key: String::new(),
@@ -468,8 +493,11 @@ impl Gallery {
                 }
             }
             19 => {
-                self.lib.models = Default::default();
-                let _ = store("models.json", &json!(self.lib.models));
+                if let Err(e) = store("models.json", &json!([null, null])) {
+                    self.msg = e.to_string();
+                    return;
+                }
+                self.lib.models = resolve_models(Default::default());
                 self.analysis = None;
                 self.generation += 1;
                 self.analyzing = false;
@@ -666,9 +694,8 @@ impl Gallery {
                                         "…"
                                     }),
                                 });
-                                line = line.child(
-                                    cell.child(
-                                        div().text_sm().truncate().child(format!(
+                                line = line.child(cell.child(div().text_sm().truncate().child(
+                                    format!(
                                             "{}{}{}{}{}",
                                             s.lib
                                                 .scores
@@ -687,9 +714,8 @@ impl Gallery {
                                                 ""
                                             },
                                             name(&s.photos[i])
-                                        )),
-                                    ),
-                                )
+                                        ),
+                                )))
                             }
                             line
                         })
@@ -739,18 +765,22 @@ impl Gallery {
             d = d.child(self.btn(
                 950000012 + i,
                 format!(
-                        "{label} · {}",
+                    "{label} · {}",
+                    if self.lib.models[i].is_some() && self.lib.models[i] == builtin(i) {
+                        "内置".to_string()
+                    } else {
                         self.lib.models[i]
                             .as_ref()
                             .map(name)
                             .unwrap_or("导入".into())
-                    ),
+                    }
+                ),
                 false,
                 cx,
             ))
         }
         d = d
-            .child(self.btn(950000019, "解除模型关联".into(), false, cx))
+            .child(self.btn(950000019, "恢复内置模型".into(), false, cx))
             .child(div().py_3().child("云端评图 · OpenAI 兼容接口"))
             .child(self.lib.endpoint.clone())
             .child(self.lib.model.clone())

@@ -1576,7 +1576,7 @@ dependencies = [
 
 [[package]]
 name = "gallery-ai"
-version = "0.23.1"
+version = "1.0.0"
 dependencies = [
  "base64",
  "cc",

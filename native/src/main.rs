@@ -604,11 +604,10 @@ impl Gallery {
                         .into()
                     } else if kind >= 5 {
                         s.lib.models[kind - 5] = Some(list[0].clone());
-                        s.msg =
-                            match library::store("models.json", &serde_json::json!(s.lib.models)) {
-                                Ok(()) => "模型验证成功，在裁剪面板中使用".into(),
-                                Err(e) => e.to_string(),
-                            };
+                        s.msg = match library::save_models(&s.lib.models) {
+                            Ok(()) => "模型验证成功，在裁剪面板中使用".into(),
+                            Err(e) => e.to_string(),
+                        };
                         s.analysis = None;
                         s.generation += 1;
                         s.analyzing = false;
@@ -875,7 +874,7 @@ impl Gallery {
                 if s.busy {
                     return;
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
@@ -965,7 +964,7 @@ impl Gallery {
                             32 => s.fine = !s.fine,
                             19 => s.view.actual(),
                             74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。原生 HDR 请关闭叠加"}else{"保留原版胶片输出"}.into();}
-                            76=>s.edit.raw_mode=(s.edit.raw_mode+1)%3,
+
                             77=>s.edit.grade.channel=(s.edit.grade.channel+1)%4,
                             78=>s.edit.grade.band=(s.edit.grade.band+1)%8,
                             79=>s.edit.grade.curves[s.edit.grade.channel]=grading::ID,
@@ -1111,7 +1110,7 @@ impl Gallery {
                         s.load(cx)
                     }
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
                 cx.notify()
             }))
     }
@@ -1662,15 +1661,7 @@ impl Render for Gallery {
         } else {
             if !j {
                 right = right
-                    .child(button(
-                        76,
-                        format!(
-                            "RAW · {}",
-                            ["0.23 兼容", "安卓 AHD", "安卓 AHD + DNG 校正"][self.edit.raw_mode]
-                        ),
-                        self.edit.raw_mode > 0,
-                        cx,
-                    ))
+                    .child(section("安卓 AHD · DNG 自动校正".into()))
                     .child(self.btn(940_000_016, "匹配机身".into(), false, cx))
                     .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
                     .child(self.btn(

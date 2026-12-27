@@ -1,6 +1,6 @@
 [package]
 name = "gallery-ai"
-version = "0.23.1"
+version = "1.0.0"
 license = "GPL-3.0-or-later"
 edition = "2024"
 [build-dependencies]
@@ -24,3 +24,10 @@ strip = "symbols"
 
 [profile.dev.package.gallery-ai]
 opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+incremental = false

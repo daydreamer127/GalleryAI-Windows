@@ -41,7 +41,7 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
     );
     hide(&mut cmd);
     let out = cmd.arg(mode).stdin(fs::File::open(path)?).output()?;
-    let modern = matches!(mode, "android" | "correct");
+    let modern = mode == "android";
     let magic = if modern { b"RAW2" } else { b"RAW1" };
     if !out.status.success()
         || out.stdout.len() < if modern { 44 } else { 24 }
@@ -212,11 +212,9 @@ pub fn render(
     let mut wb = [1f32; 3];
     let raw_data;
     let (w, h, rgb) = if raw(p) {
-        raw_data = decode_file(p, ["sensor", "android", "correct"][edit.raw_mode], true)?;
+        raw_data = decode_file(p, "android", true)?;
         let b = &raw_data;
-        let offset = if edit.raw_mode == 0 {
-            24
-        } else {
+        let offset = {
             let read = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
             bias = read(24);
             headroom = read(28);

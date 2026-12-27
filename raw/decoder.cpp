@@ -16,7 +16,8 @@ int main(int argc,char** argv){
  _setmode(_fileno(stdout),_O_BINARY);
 #endif
  if(argc!=2)return 1;
- bool correct=!strcmp(argv[1],"correct"), modern=correct||!strcmp(argv[1],"android"),camera=modern||!strcmp(argv[1],"sensor"),automatic=!strcmp(argv[1],"auto");
+ const bool camera=!strcmp(argv[1],"android"),automatic=!strcmp(argv[1],"auto");
+ if(!camera && !automatic && strcmp(argv[1],"camera"))return 1;
  std::vector<unsigned char> file;
  unsigned char block[65536];
  while(size_t n=fread(block,1,sizeof(block),stdin)){
@@ -24,7 +25,7 @@ int main(int argc,char** argv){
   file.insert(file.end(),block,block+n);
  }
  FilmRaw raw;
- if(correct)raw.readDngNoiseProfile();
+ if(camera)raw.readDngNoiseProfile();
  auto check=[](int rc){if(rc){fprintf(stderr,"%s\n",libraw_strerror(rc));std::exit(3);}};
  check(raw.open_buffer(file.data(),file.size()));
  auto &s=raw.imgdata.sizes;
@@ -41,14 +42,14 @@ int main(int argc,char** argv){
   if(!std::isfinite(wb[i])||wb[i]<=0)return 5;
  }
  float extra[5]={0,1,NAN,float(raw.imgdata.color.black),float(raw.imgdata.color.maximum)};
- if(modern){
+ if(camera){
   p.adjust_maximum_thr=0; p.gamm[2]=p.gamm[3]=1.;
   float bias=raw.imgdata.color.dng_levels.baseline_exposure;
   if(raw.imgdata.idata.dng_version && std::isfinite(bias)&&fabs(bias)<=16)extra[0]=bias;
   auto &m=raw.imgdata.other;
   if(m.aperture>0&&m.shutter>0&&m.iso_speed>0)
    extra[2]=std::log2(double(m.aperture)*m.aperture/m.shutter)-std::log2(m.iso_speed/100.);
-  raw.enableNeutralDemosaic(correct);
+  raw.enableNeutralDemosaic(raw.imgdata.idata.dng_version != 0);
  }
  check(raw.dcraw_process());
  extra[1]=raw.linearHeadroom();
@@ -58,9 +59,9 @@ int main(int argc,char** argv){
  if(!img||img->type!=LIBRAW_IMAGE_BITMAP||img->bits!=16||img->colors!=3||
  img->data_size!=6ull*img->width*img->height)return 6;
  uint32_t head[]={0x31574152u,img->width,img->height};
- if(modern)head[0]=0x32574152u;
+ if(camera)head[0]=0x32574152u;
  fwrite(head,sizeof(head),1,stdout);fwrite(wb,sizeof(wb),1,stdout);
- if(modern)fwrite(extra,sizeof(extra),1,stdout);
+ if(camera)fwrite(extra,sizeof(extra),1,stdout);
  auto count=fwrite(img->data,1,img->data_size,stdout);
  bool ok=count==img->data_size;
  LibRaw::dcraw_clear_mem(img);
