@@ -1,4 +1,4 @@
-# GalleryAI Windows
+# GalleryAI Windows v1.0.0
 
 **Windows x64 本地智能相册与 RAW 显影工具** · [Android GalleryAI](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方 Windows 移植版
 
