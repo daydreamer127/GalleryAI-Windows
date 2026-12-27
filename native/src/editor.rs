@@ -12,6 +12,8 @@ pub struct Edit {
     pub local: [i32; 6],
     pub region: usize,
     pub subject_model: Option<PathBuf>,
+    pub grade: crate::grading::Grade,
+    pub raw_mode: usize,
     pub post: bool,
     pub linear_ev: bool,
     pub zones: [i32; 3],
@@ -33,6 +35,8 @@ impl Default for Edit {
             local: crate::local::DEFAULT,
             region: 0,
             subject_model: None,
+            grade: Default::default(),
+            raw_mode: 1,
             post: false,
             linear_ev: true,
             zones: [0; 3],
@@ -238,7 +242,9 @@ impl Edit {
                 return Err("主体蒙版无效".into());
             }
         }
-        if (!self.linear_ev || gain == 1.)
+        let graded = self.grade.active();
+        if !graded
+            && (!self.linear_ev || gain == 1.)
             && !active
             && self.zones == [0; 3]
             && profile.is_none()
@@ -296,6 +302,9 @@ impl Edit {
             }
             if bridge {
                 q = p3(std::array::from_fn(|i| linear(q[i]) + residual[i])).map(encode);
+            }
+            if graded {
+                q = self.grade.apply(q)
             }
             px.0 = q.map(|x| (x * 65535.).round() as u16)
         }
@@ -829,5 +838,30 @@ fn film_post_is_optional_and_converts_once() -> Result<()> {
     {
         assert!((v as f32 - encode(x) * 65535.).abs() < 3.);
     }
+    Ok(())
+}
+
+#[test]
+fn grade_preview_film_and_export() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let p = dir.path().join("red.png");
+    image::RgbImage::from_pixel(16, 16, image::Rgb([255, 0, 0])).save(&p)?;
+    let mut edit = Edit::default();
+    edit.grade.hsl[0][1] = -100;
+    edit.post = true;
+    for preview in [true, false] {
+        let im = edit.photo(&p, None, Default::default(), preview)?;
+        assert_eq!(im.to_rgb16().get_pixel(0, 0).0, [32768; 3]);
+    }
+    let (im, _) = edit.after_film(image::open(&p)?, false, false)?;
+    assert_eq!(im.to_rgb16().get_pixel(0, 0).0, [32768; 3]);
+    export_copy(&p, &edit, None, true)?;
+    assert_eq!(
+        image::open(dir.path().join("red-batch-1.tif"))?
+            .to_rgb16()
+            .get_pixel(0, 0)
+            .0,
+        [32768; 3]
+    );
     Ok(())
 }

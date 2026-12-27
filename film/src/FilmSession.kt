@@ -77,9 +77,9 @@ class FilmSession(
     var prepared: Prepared? = null
         private set
 
-    fun prepareDesktop(w:Int,h:Int,buf:ShortArray,wb:FloatArray,ev:Float,headroom:Float):Prepared{
+    fun prepareDesktop(w:Int,h:Int,buf:ShortArray,wb:FloatArray,ev:Float,headroom:Float,bv:Int=1500):Prepared{
         val t0=System.currentTimeMillis()
-        width=w; height=h; cam=buf; camMul=wb; baselineExposure=ev; linearHeadroom=headroom
+        width=w; height=h; cam=buf; camMul=wb; baselineExposure=ev; linearHeadroom=headroom; meterBv=bv
         fun samples(cols:Int,rows:Int)=ShortArray(cols*rows*3){ i ->
             val x=((i/3%cols+.5)*w/cols).toInt()
             val y=((i/3/cols+.5)*h/rows).toInt()

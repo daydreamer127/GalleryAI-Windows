@@ -58,7 +58,7 @@ private fun develop(input:DataInputStream,output:DataOutputStream,framed:Boolean
  val level=info[8].toInt().coerceIn(0,3)
  session.chromaDenoiseRadius=if(edge) 0 else level
  session.oppoKernel=info[9].toInt().coerceIn(0,1)
- session.prepareDesktop(w,h,cam,floatArrayOf(info[2],info[3],info[4],info[3]),info[5],info[6])
+ session.prepareDesktop(w,h,cam,floatArrayOf(info[2],info[3],info[4],info[3]),info[5],info[6],info.getOrNull(15)?.toInt() ?: 1500)
  val wantHdr=info.getOrNull(10)==1f
  var map:ByteArray?=null
  val sink:((ByteArray,Int,Int)->Unit)?=if(wantHdr){

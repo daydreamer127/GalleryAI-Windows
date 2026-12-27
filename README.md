@@ -1,4 +1,4 @@
-# GalleryAI Windows 0.23.0 · GPUI / LibRaw
+# GalleryAI Windows 0.23.1 · GPUI / LibRaw
 
 Windows x64 原生窗口。仅提供 JTL 集成包。无需 WebView2、Node.js 或本地 HTTP 服务。解压后运行 GalleryAI.exe。照片、DCP、显影资源均从本地读取。
 
@@ -6,6 +6,16 @@ Windows x64 原生窗口。仅提供 JTL 集成包。无需 WebView2、Node.js �
 2. 默认使用 JTL。其他引擎请使用 DCP 按钮选择本地配置，或将文件放入程序旁的 dcp 文件夹并重启。点源和目标按钮循环选择。源配置只校正 RAW。富士需选择源 DCP，默认使用原版 X100VI 文件中的双光源校准，点击目标可切换自定义 DCP。徕卡 M 需要匹配的目标配置。哈苏可用包内目标。
 3. 选择风格后点击「显影参数」调整参数，用「显影预览」查看结果，再点击「显影并保存 TIFF」。在源文件夹生成带编号的副本。点击查看原片比较。非 JTL 显影支持曝光调整。RAW 预览为近似显示，显示转换按 GalleryAI 窗口所在显示器选择 ICC。
 4. 显影使用本机 LibRaw、JVM 和独立 JTL 进程。JTL 仅限非商业使用，许可见 JTL-1.3.4/LICENSE.md。L-Log 需自行提供对应 Cube 或 bin，OPPO 需目标 DCP。
+
+## 0.23.1 完整版
+
+请解压整个 ZIP 到新目录，配套更新 GalleryAI.exe、film/raw.exe、film/film.jar。保留自己的源 DCP、LUT 和模型。
+
+- 非 JTL 胶片处理 RAW 时可切换「0.23 兼容」「安卓 AHD」「安卓 AHD + DNG 校正」。新照片默认安卓 AHD，已有旧记录默认兼容模式。适用的 Bayer 数据在去马赛克前按通道增益处理，之后抑制边缘色差、还原相机空间，向显影器传递基准曝光、高光余量及测光信息。校正档额外启用可用的 DNG 增益表、噪声处理与高光恢复。普通编辑、JTL 与非 Bayer 文件不套用该 Bayer 算法。
+- 普通编辑点「曲线」轮换总曲线和 R、G、B。横轴输入、纵轴输出。五个固定输入点之间线性插值，用加减键调整输出。点 HSL 轮换红、橙、黄、绿、青、蓝、紫、洋红。相邻色段平滑混合。曲线和 HSL 默认步长 5，精细模式为 1。修改后点预览。可单独重置当前曲线或色段。
+- 曲线和 HSL 在 LUT 后执行，支持按照片保存、普通批量导出和开启胶片后调色的 SDR 输出。原生胶片 HDR 仍不叠加后调色。
+- Windows 使用 LibRaw 0.23.0，参考 Android cc55bc5 的 FilmRaw。不同版本、厂商元数据与自动白平衡采样仍会导致差异。编译测试通过不代表实拍一致。
+- 构建原生解码器可用 python raw/build.py win build-raw。验证合成 DNG 请安装 numpy、tifffile 后执行 python raw/test_sensor.py build-raw/win/raw.exe。
 
 ## 0.23.0 LibRaw 版
 

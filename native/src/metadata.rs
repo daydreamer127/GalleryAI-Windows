@@ -249,3 +249,19 @@ fn dcp_match_refuses_ambiguous_bodies() {
     assert_eq!(unique_profile(&[f.clone()], &keys, ""), Some(1));
     assert_eq!(unique_profile(&[f.clone(), f], &keys, ""), None);
 }
+
+pub fn baseline(path: &Path) -> Option<f32> {
+    let mut f = BufReader::new(fs::File::open(path).ok()?);
+    let ex = exif::Reader::new().read_from_container(&mut f).ok()?;
+    let tag = exif::Tag(exif::Context::Tiff, 50730);
+    ex.fields()
+        .filter(|field| field.tag == tag)
+        .find_map(|field| {
+            let v = match &field.value {
+                exif::Value::SRational(v) => v.first()?.to_f64(),
+                exif::Value::Rational(v) => v.first()?.to_f64(),
+                _ => return None,
+            };
+            ((-16.0..=16.0).contains(&v) && v != 0.).then_some(v as f32)
+        })
+}

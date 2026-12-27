@@ -22,7 +22,8 @@ prefix='x86_64-w64-mingw32-' if win else ''
 def compile(src):
  cpp=src.suffix=='.cpp'
  obj=out/(src.name+'.o')
- if not obj.exists() or src.stat().st_mtime>obj.stat().st_mtime:
+ deps=[src,*here.glob('*.h')] if src.name=='decoder.cpp' else [src]
+ if not obj.exists() or any(p.stat().st_mtime>obj.stat().st_mtime for p in deps):
   flags=['-O2','-w','-DNDEBUG','-D_USE_MATH_DEFINES','-DLIBRAW_NODLL','-DUSE_ZLIB','-DUSE_JPEG','-DUSE_JPEG8']+['-I'+str(p) for p in (raw,z,out,j)]
   if not win:flags+=['-DHAVE_UNISTD_H']
   if cpp:flags+=['-std=c++17']

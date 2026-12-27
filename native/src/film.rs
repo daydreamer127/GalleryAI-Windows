@@ -41,7 +41,12 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
     );
     hide(&mut cmd);
     let out = cmd.arg(mode).stdin(fs::File::open(path)?).output()?;
-    if !out.status.success() || out.stdout.len() < 24 || &out.stdout[..4] != b"RAW1" {
+    let modern = matches!(mode, "android" | "correct");
+    let magic = if modern { b"RAW2" } else { b"RAW1" };
+    if !out.status.success()
+        || out.stdout.len() < if modern { 44 } else { 24 }
+        || &out.stdout[..4] != magic
+    {
         return Err(io::Error::other("RAW 解码失败"));
     }
     let data = std::sync::Arc::new(out.stdout);
@@ -203,20 +208,36 @@ pub fn render(
     if src.is_none() {
         return Err("请先选择源 DCP".into());
     }
+    let (mut bias, mut headroom, mut bv) = (if raw(p) { 0f32 } else { -0.935 }, 1f32, 1500i32);
     let mut wb = [1f32; 3];
     let raw_data;
     let (w, h, rgb) = if raw(p) {
-        raw_data = decode_file(p, if src.is_some() { "sensor" } else { "camera" }, true)?;
+        raw_data = decode_file(p, ["sensor", "android", "correct"][edit.raw_mode], true)?;
         let b = &raw_data;
-        if b.len() < 24 || &b[..4] != b"RAW1" {
-            return Err("RAW 解码失败".into());
-        }
+        let offset = if edit.raw_mode == 0 {
+            24
+        } else {
+            let read = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+            bias = read(24);
+            headroom = read(28);
+            if bias == 0. && ext(p) == "dng" {
+                bias = crate::metadata::baseline(p).unwrap_or(0.)
+            }
+            if !headroom.is_finite() || headroom <= 0. {
+                return Err("RAW 高光余量异常".into());
+            }
+            let ev = read(32);
+            if ev.is_finite() {
+                bv = ((ev as f64 + bias as f64 - 5.) * 256.).round_ties_even() as i32;
+            }
+            44
+        };
         for i in 0..3 {
             wb[i] = f32::from_le_bytes(b[12 + i * 4..16 + i * 4].try_into()?)
         }
         let w = u32::from_le_bytes(b[4..8].try_into()?);
         let h = u32::from_le_bytes(b[8..12].try_into()?);
-        (w, h, std::borrow::Cow::Borrowed(&b[24..]))
+        (w, h, std::borrow::Cow::Borrowed(&b[offset..]))
     } else {
         let im = crate::crop::oriented(p)?.to_rgb16();
         let v = im
@@ -289,10 +310,10 @@ pub fn render(
     let kernel = settings.value("kernel");
     let edge = u8::from(settings.value("edge") == "true");
     let want_gain = u8::from(hdr);
-    let bias = -if raw(p) && src.is_some() { 0. } else { 0.935 };
+
     field(
         format!(
-            "{e}\n{l}\n{options}\n{w},{h},{},{},{},{bias},1,0,{noise},{kernel},{want_gain},{imported},1,{edge},{request_p3}",
+            "{e}\n{l}\n{options}\n{w},{h},{},{},{},{bias},{headroom},0,{noise},{kernel},{want_gain},{imported},1,{edge},{request_p3},{bv}",
             wb[0], wb[1], wb[2]
         )
         .as_bytes(),

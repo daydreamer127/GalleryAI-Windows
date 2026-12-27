@@ -7,6 +7,7 @@ mod controls;
 mod crop;
 mod editor;
 mod film;
+mod grading;
 mod hdr;
 mod history;
 mod inspect;
@@ -874,7 +875,7 @@ impl Gallery {
                 if s.busy {
                     return;
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
@@ -949,7 +950,7 @@ impl Gallery {
                                 }
                             }
                             17 => {
-                                s.edit.region=0;s.edit.local=local::DEFAULT;s.edit.zones=[0;3];s.edit.values = editor::Edit::default().values;
+                                s.edit.grade=Default::default();s.edit.region=0;s.edit.local=local::DEFAULT;s.edit.zones=[0;3];s.edit.values = editor::Edit::default().values;
                                 s.edit.auto = false;
                                 s.edit.look = 0;
                                 s.edit.cube = None;
@@ -964,6 +965,17 @@ impl Gallery {
                             32 => s.fine = !s.fine,
                             19 => s.view.actual(),
                             74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。原生 HDR 请关闭叠加"}else{"保留原版胶片输出"}.into();}
+                            76=>s.edit.raw_mode=(s.edit.raw_mode+1)%3,
+                            77=>s.edit.grade.channel=(s.edit.grade.channel+1)%4,
+                            78=>s.edit.grade.band=(s.edit.grade.band+1)%8,
+                            79=>s.edit.grade.curves[s.edit.grade.channel]=grading::ID,
+                            96=>s.edit.grade.hsl[s.edit.grade.band]=[0;3],
+                            80..=95=>{
+                                let g=&mut s.edit.grade;
+                                let (v,min)=if n<90{(&mut g.curves[g.channel][(n-80)/2],0)}else{(&mut g.hsl[g.band][(n-90)/2],-100)};
+                                let step=if s.fine{1}else{5};
+                                *v=(*v+if n%2==0{-step}else{step}).clamp(min,100);
+                            }
                             75=>s.edit.linear_ev=!s.edit.linear_ev,
                             60=>s.edit.region=(s.edit.region+1)%local::MODES.len(),
                             61=>{s.edit.local=local::DEFAULT;s.edit.region=0;}
@@ -1099,7 +1111,7 @@ impl Gallery {
                         s.load(cx)
                     }
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
                 cx.notify()
             }))
     }
@@ -1457,6 +1469,100 @@ impl Render for Gallery {
                         false,
                         cx,
                     ));
+                let g = &a.grade;
+                panel = panel.child(button(
+                    77,
+                    format!(
+                        "曲线 · {}",
+                        ["RGB 总曲线", "R 红", "G 绿", "B 蓝"][g.channel]
+                    ),
+                    g.curves[g.channel] != grading::ID,
+                    cx,
+                ));
+                let points = g.curves[g.channel];
+                let ink = [0xe4eee9, 0xff807b, 0x7ee6a5, 0x76b5ff][g.channel];
+                panel = panel.child(
+                    div().p_2().bg(rgb(0x151d24)).rounded_lg().child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, win, _| {
+                                let w = f32::from(bounds.size.width).max(1.);
+                                let h = f32::from(bounds.size.height);
+                                let pos = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+                                for i in 1..4 {
+                                    let f = i as f32 / 4.;
+                                    win.paint_quad(fill(
+                                        Bounds::new(pos(w * f, 0.), size(px(1.), px(h))),
+                                        rgb(0x33414b),
+                                    ));
+                                    win.paint_quad(fill(
+                                        Bounds::new(pos(0., h * f), size(px(w), px(1.))),
+                                        rgb(0x33414b),
+                                    ));
+                                }
+                                let mut previous = h * (1. - points[0] as f32 / 100.);
+                                for i in 0..=w as usize {
+                                    let y = h * (1. - grading::curve(points, i as f32 / w));
+                                    win.paint_quad(fill(
+                                        Bounds::new(
+                                            pos(i as f32, y.min(previous)),
+                                            size(px(1.5), px((y - previous).abs() + 1.5)),
+                                        ),
+                                        rgb(ink),
+                                    ));
+                                    previous = y;
+                                }
+                                for (i, v) in points.iter().enumerate() {
+                                    win.paint_quad(fill(
+                                        Bounds::new(
+                                            pos(
+                                                w * i as f32 / 4. - 3.,
+                                                h * (1. - *v as f32 / 100.) - 3.,
+                                            ),
+                                            size(px(6.), px(6.)),
+                                        ),
+                                        rgb(ink),
+                                    ));
+                                }
+                            },
+                        )
+                        .w_full()
+                        .h(px(110.)),
+                    ),
+                );
+                for i in 0..8 {
+                    if i == 5 {
+                        panel = panel
+                            .child(button(79, "重置当前曲线".into(), false, cx))
+                            .child(button(
+                                78,
+                                format!("HSL · {}", grading::BANDS[g.band]),
+                                g.hsl[g.band] != [0; 3],
+                                cx,
+                            ));
+                    }
+                    let title = if i < 5 {
+                        format!("{}% → {}%", i * 25, g.curves[g.channel][i])
+                    } else {
+                        format!(
+                            "{} {:+}{}",
+                            ["色相", "饱和度", "明度"][i - 5],
+                            g.hsl[g.band][i - 5],
+                            if i == 5 { "°" } else { "%" }
+                        )
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py_1()
+                            .child(button(80 + i * 2, "−".into(), false, cx))
+                            .child(title)
+                            .child(button(81 + i * 2, "+".into(), false, cx)),
+                    );
+                }
+                panel = panel.child(button(96, "重置当前色段".into(), false, cx));
                 panel = panel.child(button(
                     60,
                     format!("蒙版 · {}", local::MODES[a.region]),
@@ -1556,6 +1662,15 @@ impl Render for Gallery {
         } else {
             if !j {
                 right = right
+                    .child(button(
+                        76,
+                        format!(
+                            "RAW · {}",
+                            ["0.23 兼容", "安卓 AHD", "安卓 AHD + DNG 校正"][self.edit.raw_mode]
+                        ),
+                        self.edit.raw_mode > 0,
+                        cx,
+                    ))
                     .child(self.btn(940_000_016, "匹配机身".into(), false, cx))
                     .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
                     .child(self.btn(

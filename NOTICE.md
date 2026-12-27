@@ -27,3 +27,5 @@ bundled/film 包含 [AnyCam GPL 版本 a2f1ab7](https://github.com/benbaobaoshig
 本次修改参考上述 GalleryAI 源码的 CompositionRules.kt、LutProfiler.kt 与 HdrXdr.kt。Windows 显示使用 WCS、D3D11 和 DXGI。分类与场景融合使用本机 MobileNet，不含 Google ML Kit。
 
 media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pillow-heif（含 libheif、libde265、x265）、tesserocr 及其本机库、Apache-2.0 的 Tesseract 简中与英文数据。保留各自的许可证，参见 media/LICENSE.txt、media/*.dist-info/licenses/、media/tessdata/LICENSE。构建输入、下载地址与 SHA-256 见 ai/media-lock.json。相关上游源码可见 https://github.com/bigcat88/pillow_heif 、https://github.com/strukturag/libheif 、https://github.com/strukturag/libde265 、https://bitbucket.org/multicoreware/x265_git 、https://github.com/sirfz/tesserocr 、https://github.com/tesseract-ocr/tesseract 。公开再发行前应核实所附二进制的对应源码和许可义务及当地编解码专利要求。
+
+raw/film_raw.h 的 FilmRaw 类取自 GalleryAI Android 提交 cc55bc5 的 app/src/main/cpp/hncsraw.cpp。raw/ 下的 dng_gain_map.h、raw_chroma_noise.h、raw_edge_chroma.h 和 raw_highlight.h 来自同一目录。上游 https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album 。Windows 解码适配和上述代码按 GPL-3.0-or-later 提供，第三方库保留各自许可。原项目声明见 film/GalleryAI-NOTICE。
