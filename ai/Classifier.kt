@@ -16,6 +16,7 @@ fun main(args: Array<String>) {
     OrtSession.SessionOptions().use { options ->
         options.setIntraOpNumThreads(2)
         env.createSession(args.first(), options).use { session ->
+            if (mode=="pose" || mode=="gaic") { spatial(input,env,session,mode,mean,deviation);return }
             while (input.readNBytes(pixels, 0, pixels.size) == pixels.size) {
                 for (c in 0..2) for (i in 0 until size) {
                     val value = (pixels[i * 3 + c].toInt() and 255) / 255f
@@ -59,6 +60,54 @@ fun main(args: Array<String>) {
                         System.out.flush()
                     }
                 }
+            }
+        }
+    }
+}
+
+// Android GAIC image/boxes and YOLO pose channels-first models.
+private fun spatial(input:DataInputStream,env:OrtEnvironment,session:OrtSession,mode:String,mean:FloatArray,std:FloatArray){
+    val w=input.readInt()
+    val h=input.readInt()
+    require(w in 1..512 && h in 1..512)
+    val size=w*h
+    val pixels=ByteArray(size*3)
+    input.readFully(pixels)
+    val data=FloatArray(size*3){ i ->
+        val c=i/size
+        val x=(pixels[i%size*3+c].toInt() and 255)/255f
+        if(mode=="pose") x else (x-mean[c])/std[c]
+    }
+    OnnxTensor.createTensor(env,FloatBuffer.wrap(data),longArrayOf(1,3,h.toLong(),w.toLong())).use { image ->
+        if(mode=="gaic"){
+            val n=input.readInt()
+            require(n in 1..512)
+            val boxes=FloatArray(n*4){input.readFloat()}
+            OnnxTensor.createTensor(env,FloatBuffer.wrap(boxes),longArrayOf(n.toLong(),4)).use { regions ->
+                session.run(mapOf("image" to image,"boxes" to regions)).use { out ->
+                    val scores=(out[0] as OnnxTensor).floatBuffer
+                    require(scores.remaining()==n)
+                    repeat(n){require(scores[it].isFinite());println(scores[it])}
+                }
+            }
+        } else {
+            session.run(mapOf(session.inputNames.first() to image)).use { out ->
+                val t=out[0] as OnnxTensor
+                val s=t.info.shape
+                require(s.size==3 && s[0]==1L && s[1]==56L && s[2] in 1L..50000L)
+                val n=s[2].toInt()
+                val a=t.floatBuffer
+                val picked=mutableListOf<Int>()
+                for(i in (0 until n).filter{a[4*n+it] in 0.35f..1f}.sortedByDescending{a[4*n+it]}){
+                    if(picked.any{j-> kotlin.math.abs(a[i]-a[j])<a[2*n+i]*0.4f && kotlin.math.abs(a[n+i]-a[n+j])<a[3*n+i]*0.4f})continue
+                    picked.add(i)
+                    for(k in 0..16){
+                        val b=(5+3*k)*n+i
+                        if(a[b+2*n]>=0.55f)println("$k ${a[b]} ${a[b+n]}")
+                    }
+                    if(picked.size>=8)break
+                }
+                println("done")
             }
         }
     }

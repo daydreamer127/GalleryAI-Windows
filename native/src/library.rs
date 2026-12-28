@@ -18,7 +18,7 @@ pub fn store(name: &str, value: &Value) -> std::io::Result<()> {
     f.persist(file)?;
     Ok(())
 }
-fn read(name: &str) -> Value {
+pub fn read(name: &str) -> Value {
     favorites_file()
         .and_then(|p| fs::read(p.with_file_name(name)).ok())
         .and_then(|b| serde_json::from_slice(&b).ok())

@@ -103,6 +103,17 @@ impl Analysis {
         model_info: String,
         mask: Vec<u8>,
     ) -> Self {
+        let mut a = Self::candidates(proxy, subject, model_info, mask, &[]);
+        a.choices.truncate(3);
+        a
+    }
+    pub fn candidates(
+        proxy: RgbImage,
+        subject: Option<(f32, f32)>,
+        model_info: String,
+        mask: Vec<u8>,
+        points: &[(usize, f32, f32)],
+    ) -> Self {
         let faces = faces(&proxy);
         let face = group_focus(&faces, proxy.dimensions());
         let (w, h) = proxy.dimensions();
@@ -184,7 +195,9 @@ impl Analysis {
                     );
                     for dx in [0., -1. / 6., 1. / 6.] {
                         c.x = offset(focus.0 * w as f32 + cw as f32 * (dx - 0.5), w - cw);
-                        if !seen.insert(c.bounds(w, h)) {
+                        if c.bounds(w, h) != (0, 0, w, h) && !safe(c.bounds(w, h), points)
+                            || !seen.insert(c.bounds(w, h))
+                        {
                             continue;
                         }
                         let rating = analysis.score(c);
@@ -213,7 +226,7 @@ impl Analysis {
                         zoom: (center.zoom as i32 + dz * step).clamp(0, 55) as u32,
                     };
                     let bounds = c.bounds(w, h);
-                    if !seen.insert(bounds) {
+                    if !safe(bounds, points) || !seen.insert(bounds) {
                         continue;
                     }
                     let rating = analysis.score(c);
@@ -224,10 +237,12 @@ impl Analysis {
                     }
                 }
             }
-            ranked.push(best);
+            if best.0 > -100. {
+                ranked.push(best);
+            }
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
-        analysis.choices = ranked.into_iter().take(3).map(|(_, c, r)| (c, r)).collect();
+        analysis.choices = ranked.into_iter().map(|(_, c, r)| (c, r)).collect();
         analysis
     }
     pub fn score(&self, c: Crop) -> u32 {
@@ -641,4 +656,23 @@ fn group_framing_ignores_detection_order() {
     f.reverse();
     assert_eq!(Some(a), group_focus(&f, (200, 100)));
     assert!((a.0 - 0.5).abs() < 0.001);
+}
+
+fn safe((x, y, w, h): (u32, u32, u32, u32), points: &[(usize, f32, f32)]) -> bool {
+    points.iter().all(|&(k, u, v)| {
+        let dx = (u - x as f32).min((x + w) as f32 - u);
+        let dy = (v - y as f32).min((y + h) as f32 - v);
+        let margin = (w.min(h) as f32 * 0.025).max(1.);
+        if k < 5 {
+            dx >= 0. && dy >= 0.
+        } else {
+            dx.min(dy).abs() > margin
+        }
+    })
+}
+#[test]
+fn pose_edges() {
+    assert!(!safe((10, 0, 50, 50), &[(0, 5., 23.)]));
+    assert!(!safe((10, 0, 50, 50), &[(7, 11., 23.)]));
+    assert!(safe((10, 0, 50, 50), &[(7, 30., 23.)]));
 }

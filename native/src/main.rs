@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 use gpui::prelude::FluentBuilder;
+mod assist;
 mod catalog;
 mod chrome;
 mod color;
@@ -18,6 +19,7 @@ mod jtl;
 mod library;
 mod local;
 mod metadata;
+mod reduce;
 mod search_input;
 mod selection;
 mod studio;
@@ -56,6 +58,7 @@ struct Gallery {
     cropping: bool,
     crop: crop::Crop,
     cropped: Option<std::sync::Arc<RenderImage>>,
+    assist: assist::Assist,
     cubes: Vec<PathBuf>,
     profiles: Vec<PathBuf>,
     source: usize,
@@ -206,6 +209,7 @@ impl Gallery {
             cropping: false,
             crop: Default::default(),
             cropped: None,
+            assist: Default::default(),
             cubes: favorites_file()
                 .and_then(|p| fs::read(p.with_file_name("cubes.json")).ok())
                 .and_then(|b| serde_json::from_slice(&b).ok())
@@ -931,6 +935,7 @@ impl Gallery {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
+                    970_000_000..=972_999_999=>s.assist_action(id,cx),
                     960_000_000..=960_000_013=>s.recall(id-960_000_000,cx),
                     960_000_014=>{if s.timeline.copy(){s.persist_recipe();s.msg="已保存虚拟副本".into()}else{s.msg="每张照片最多保存 12 个副本".into()}},
                     960_000_015=>{s.studio.paused=!s.studio.paused;if !s.studio.paused{s.schedule_preview(cx)}else{s.studio.invalidate()}},
@@ -1753,6 +1758,37 @@ impl Render for Gallery {
                     if i == 5 {
                         panel = panel.child(button(6, "导入 .cube".into(), false, cx));
                         if !self.cubes.is_empty() {
+                            panel = panel.child(
+                                self.btn(
+                                    970_000_001,
+                                    if self.assist.busy {
+                                        "正在分析…"
+                                    } else {
+                                        "智能推荐 LUT"
+                                    }
+                                    .into(),
+                                    false,
+                                    cx,
+                                ),
+                            );
+                            if self.assist.generation == self.generation {
+                                for (i, (file, amount)) in
+                                    self.assist.suggestions.iter().enumerate()
+                                {
+                                    panel = panel.child(self.btn(
+                                        970_000_010 + i,
+                                        format!("{}% · {}", amount, name(file)),
+                                        false,
+                                        cx,
+                                    ));
+                                }
+                            }
+                            panel = panel.child(self.btn(
+                                970_000_002,
+                                "清空推荐偏好".into(),
+                                false,
+                                cx,
+                            ));
                             panel = panel.child(button(
                                 33,
                                 format!(
@@ -1792,6 +1828,30 @@ impl Render for Gallery {
             right = right.child(panel);
         } else {
             if !j {
+                right = right.child(self.btn(
+                    970_000_000,
+                    "DCP 管理 · 机型与重复检查".into(),
+                    self.assist.open,
+                    cx,
+                ));
+                if self.assist.open {
+                    for (i, title) in &self.assist.profiles {
+                        right = right
+                            .child(section(format!("#{i} {title}")))
+                            .child(self.btn(
+                                971_000_000 + *i,
+                                "设为源".into(),
+                                self.source == *i,
+                                cx,
+                            ))
+                            .child(self.btn(
+                                972_000_000 + *i,
+                                "设为目标".into(),
+                                self.target == *i,
+                                cx,
+                            ));
+                    }
+                }
                 right = right
                     .child(section("安卓 AHD · DNG 自动校正".into()))
                     .child(self.btn(940_000_016, "匹配机身".into(), false, cx))

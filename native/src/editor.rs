@@ -165,7 +165,7 @@ impl Edit {
             let w = u32::from_le_bytes(b[4..8].try_into()?);
             let h = u32::from_le_bytes(b[8..12].try_into()?);
             let count = w as u64 * h as u64;
-            if count == 0 || count > 80_000_000 || b.len() as u64 != 24 + 6 * count {
+            if count == 0 || count > 110_000_000 || b.len() as u64 != 24 + 6 * count {
                 return Err("RAW 尺寸异常".into());
             }
             let data = b[24..]

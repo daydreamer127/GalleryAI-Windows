@@ -37,6 +37,14 @@ pub fn model(path: &Path, mode: &str, proxy: &image::RgbImage) -> R<String> {
     batch(path, mode, std::slice::from_ref(proxy))
 }
 pub fn batch(path: &Path, mode: &str, images: &[image::RgbImage]) -> R<String> {
+    infer(path, mode, images, None)
+}
+fn infer(
+    path: &Path,
+    mode: &str,
+    images: &[image::RgbImage],
+    packet: Option<Vec<u8>>,
+) -> R<String> {
     let root = std::env::current_exe()
         .map_err(|e| e.to_string())?
         .with_file_name("film");
@@ -59,14 +67,18 @@ pub fn batch(path: &Path, mode: &str, images: &[image::RgbImage]) -> R<String> {
         .map_err(|e| e.to_string())?;
     let sent = {
         let mut pipe = child.stdin.take().unwrap();
-        images.iter().try_for_each(|im| {
-            pipe.write_all(&image::imageops::resize(
-                im,
-                side,
-                side,
-                image::imageops::FilterType::Triangle,
-            ))
-        })
+        if let Some(data) = packet {
+            pipe.write_all(&data)
+        } else {
+            images.iter().try_for_each(|im| {
+                pipe.write_all(&image::imageops::resize(
+                    im,
+                    side,
+                    side,
+                    image::imageops::FilterType::Triangle,
+                ))
+            })
+        }
     };
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
@@ -250,4 +262,101 @@ pub fn review(im: Arc<RenderImage>, url: String, model: String, key: String) -> 
         .as_str()
         .map(str::to_owned)
         .ok_or("没有评议文本".into())
+}
+
+fn spatial(mode: &str, file: &str, im: image::RgbImage, boxes: &[[f32; 4]]) -> R<String> {
+    let path = std::env::current_exe()
+        .unwrap()
+        .with_file_name("film")
+        .join(file);
+    if !path.is_file() {
+        return Err(format!("{mode} 未安装"));
+    }
+    let mut p = im.width().to_be_bytes().to_vec();
+    p.extend(im.height().to_be_bytes());
+    p.extend(im.into_raw());
+    if !boxes.is_empty() {
+        p.extend((boxes.len() as u32).to_be_bytes());
+        for b in boxes.iter().flatten() {
+            p.extend(b.to_be_bytes())
+        }
+    }
+    infer(&path, mode, &[], Some(p))
+}
+pub fn pose(im: &image::RgbImage, msg: &mut Vec<String>) -> Vec<(usize, f32, f32)> {
+    use image::imageops::*;
+    let (w, h) = im.dimensions();
+    let scale = 384. / w.max(h) as f32;
+    let (a, b) = (
+        ((w as f32 * scale).round() as u32).max(1),
+        ((h as f32 * scale).round() as u32).max(1),
+    );
+    let (x, y) = ((384 - a) / 2, (384 - b) / 2);
+    let mut frame = image::RgbImage::from_pixel(384, 384, image::Rgb([114; 3]));
+    replace(
+        &mut frame,
+        &resize(im, a, b, FilterType::Triangle),
+        x.into(),
+        y.into(),
+    );
+    match spatial("pose", "yolo11n_pose.onnx", frame, &[]) {
+        Err(e) => {
+            msg.push(e);
+            vec![]
+        }
+        Ok(s) => {
+            let points: Vec<_> = s
+                .lines()
+                .filter_map(|l| {
+                    let mut t = l.split_whitespace();
+                    let k = t.next()?.parse().ok()?;
+                    let u = (t.next()?.parse::<f32>().ok()? - x as f32) / scale;
+                    let v = (t.next()?.parse::<f32>().ok()? - y as f32) / scale;
+                    (u >= 0. && v >= 0. && u < w as f32 && v < h as f32).then_some((k, u, v))
+                })
+                .collect();
+            msg.push(format!("姿态 {} 点", points.len()));
+            points
+        }
+    }
+}
+pub fn gaic(im: &image::RgbImage, a: &mut composition::Analysis) {
+    let (w, h) = im.dimensions();
+    let dim = |v: u32| ((v as f32 * 8. / w.min(h) as f32).round() as u32 * 32).clamp(256, 512);
+    let (nw, nh) = (dim(w), dim(h));
+    let mut boxes = vec![[0., 0., (nw - 1) as f32, (nh - 1) as f32]];
+    for (c, _) in &a.choices {
+        let (x, y, r, b) = c.bounds(w, h);
+        let sx = (nw - 1) as f32 / w as f32;
+        let sy = (nh - 1) as f32 / h as f32;
+        let l = (x as f32 * sx).min((nw - 2) as f32);
+        let t = (y as f32 * sy).min((nh - 2) as f32);
+        boxes.push([
+            l,
+            t,
+            ((x + r) as f32 * sx).max(l + 1.),
+            ((y + b) as f32 * sy).max(t + 1.),
+        ]);
+    }
+    a.model_info.push_str(" · ");
+    match spatial(
+        "gaic",
+        "gaic_mobilenetv2.onnx",
+        image::imageops::resize(im, nw, nh, image::imageops::FilterType::Triangle),
+        &boxes,
+    ) {
+        Err(e) => a.model_info.push_str(&e),
+        Ok(s) => {
+            let v: Vec<f32> = s.lines().filter_map(|x| x.parse().ok()).collect();
+            if v.len() == boxes.len() {
+                for ((_, score), val) in a.choices.iter_mut().zip(&v[1..]) {
+                    *score = (*score as f32 + ((val - v[0]) / 2.5).clamp(-0.14, 0.16) * 85.)
+                        .round()
+                        .clamp(0., 100.) as u32;
+                }
+                a.choices.sort_by_key(|v| std::cmp::Reverse(v.1));
+                a.model_info.push_str("GAIC 重排");
+            }
+        }
+    }
 }

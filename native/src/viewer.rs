@@ -282,12 +282,16 @@ impl Gallery {
                             }
                         }
                     }
-                    let mut analysis = composition::Analysis::with_subject(
+                    let points = intelligence::pose(&proxy, &mut messages);
+                    let mut analysis = composition::Analysis::candidates(
                         proxy.clone(),
                         subject,
                         messages.join(" · "),
                         mask,
+                        &points,
                     );
+                    intelligence::gaic(&proxy, &mut analysis);
+                    analysis.choices.truncate(3);
                     if let Some(path) = &models[0] {
                         let mut samples = vec![proxy];
                         for (crop, _) in &analysis.choices {

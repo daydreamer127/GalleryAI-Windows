@@ -7,6 +7,8 @@
 #include <cmath>
 #include <algorithm>
 #ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
 #include <io.h>
 #include <fcntl.h>
 #endif
@@ -29,7 +31,13 @@ int main(int argc,char** argv){
  auto check=[](int rc){if(rc){fprintf(stderr,"%s\n",libraw_strerror(rc));std::exit(3);}};
  check(raw.open_buffer(file.data(),file.size()));
  auto &s=raw.imgdata.sizes;
- if(uint64_t(s.raw_width)*s.raw_height>160000000||uint64_t(s.width)*s.height>80000000)return 4;
+ if(uint64_t(s.raw_width)*s.raw_height>160000000||uint64_t(s.width)*s.height>110000000)return 4;
+#ifdef _WIN32
+ if(uint64_t(s.width)*s.height>80000000){
+  MEMORYSTATUSEX mem{};mem.dwLength=sizeof(mem);
+  if(!GlobalMemoryStatusEx(&mem)||mem.ullAvailPhys<uint64_t(s.width)*s.height*96){fprintf(stderr,"Insufficient RAM for large RAW");return 5;}
+ }
+#endif
  auto &p=raw.imgdata.params;
  p.output_bps=16;p.output_color=camera?0:1;p.no_auto_bright=1;
  p.gamm[0]=p.gamm[1]=1.0;p.user_qual=3;

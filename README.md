@@ -1,4 +1,6 @@
-# GalleryAI Windows v1.0.0
+# GalleryAI Windows v1.4.0
+
+本地增量版的安装方式、模型接口和限制见 [v1.4.0 更新说明](V1.4.md)。下方下载链接为所需的基础包。
 
 **Windows x64 本地智能相册与 RAW 显影工具** · [Android GalleryAI](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方 Windows 移植版
 

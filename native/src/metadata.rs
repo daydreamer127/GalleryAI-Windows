@@ -134,7 +134,7 @@ mod file_tests {
 }
 
 // DNG UniqueCameraModel (50708). Read just the first IFD header and model string.
-fn profile_model(path: &Path) -> Option<String> {
+pub fn profile_model(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = BufReader::new(fs::File::open(path).ok()?);
     let mut h = [0; 8];
@@ -264,4 +264,72 @@ pub fn baseline(path: &Path) -> Option<f32> {
             };
             ((-16.0..=16.0).contains(&v) && v != 0.).then_some(v as f32)
         })
+}
+
+// Inspect the first IFD only, without materializing tables or following data offsets.
+pub fn dcp_summary(data: &[u8]) -> Option<String> {
+    let le = match data.get(..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let word = |i: usize| -> Option<u16> {
+        let a = data.get(i..i + 2)?.try_into().ok()?;
+        Some(if le {
+            u16::from_le_bytes(a)
+        } else {
+            u16::from_be_bytes(a)
+        })
+    };
+    if !matches!(word(2)?, 42 | 0x4352) {
+        return None;
+    }
+    let buf = data.get(4..8)?.try_into().ok()?;
+    let offset = if le {
+        u32::from_le_bytes(buf)
+    } else {
+        u32::from_be_bytes(buf)
+    } as usize;
+    let count = word(offset)? as usize;
+    if count > 4096 || offset < 8 || offset + 2 + count * 12 > data.len() {
+        return None;
+    }
+    let mut tags = std::collections::BTreeSet::new();
+    for i in 0..count {
+        match word(offset + 2 + i * 12)? {
+            50721 | 50722 => {
+                tags.insert("颜色矩阵");
+            }
+            50964 | 50965 => {
+                tags.insert("前向矩阵");
+            }
+            50938 | 50939 => {
+                tags.insert("色相表");
+            }
+            50940 => {
+                tags.insert("曲线");
+            }
+            50982 => {
+                tags.insert("外观表");
+            }
+            _ => {}
+        }
+    }
+    Some(tags.into_iter().collect::<Vec<_>>().join(" / "))
+}
+#[test]
+fn dcp_tags() {
+    for le in [true, false] {
+        let mut b = if le {
+            b"II*\0\x08\0\0\0".to_vec()
+        } else {
+            b"MM\0*\0\0\0\x08".to_vec()
+        };
+        for n in [1u16, 50721] {
+            b.extend(if le { n.to_le_bytes() } else { n.to_be_bytes() })
+        }
+        assert_eq!(dcp_summary(&b), None);
+        b.extend([0; 10]);
+        assert_eq!(dcp_summary(&b).as_deref(), Some("颜色矩阵"));
+    }
 }

@@ -42,6 +42,11 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
     hide(&mut cmd);
     let out = cmd.arg(mode).stdin(fs::File::open(path)?).output()?;
     let modern = mode == "android";
+    if out.status.code() == Some(5) && out.stderr.starts_with(b"Insufficient RAM") {
+        return Err(io::Error::other(
+            "超高像素 RAW 可用内存不足，请关闭其他应用后重试",
+        ));
+    }
     let magic = if modern { b"RAW2" } else { b"RAW1" };
     if !out.status.success()
         || out.stdout.len() < if modern { 44 } else { 24 }
@@ -71,7 +76,7 @@ fn dispatch(
 ) -> io::Result<Result<Vec<u8>, String>> {
     use std::io::Write;
     let size = req.len() + pixels.len();
-    if size > 550_000_000 {
+    if size > 740_000_000 {
         return Ok(Err("显影请求超过引擎容量".into()));
     }
     let size = size as u32;
@@ -84,7 +89,7 @@ fn dispatch(
     let mut header = [0; 4];
     stream.read_exact(&mut header)?;
     let n = i32::from_be_bytes(header);
-    if !(-4096..=1_020_000_000).contains(&n) || n == 0 {
+    if !(-4096..=1_500_000_000).contains(&n) || n == 0 {
         return Err(io::Error::other("显影响应异常"));
     }
     let mut data = vec![0u8; n.unsigned_abs() as usize];
@@ -111,7 +116,7 @@ fn run(req: &[u8], pixels: &[u8]) -> io::Result<Vec<u8>> {
         *slot = Some(
             cmd.current_dir(dir)
                 .args([
-                    "-Xmx4g",
+                    "-Xmx8g",
                     "-Djava.awt.headless=true",
                     "-Dfile.encoding=UTF-8",
                     "-jar",
@@ -264,7 +269,7 @@ pub fn render(
             .collect::<Vec<_>>();
         (im.width(), im.height(), std::borrow::Cow::Owned(v))
     };
-    if w as u64 * h as u64 > 80000000 || rgb.len() != w as usize * h as usize * 6 {
+    if w as u64 * h as u64 > 110000000 || rgb.len() != w as usize * h as usize * 6 {
         return Err("图像尺寸异常".into());
     }
     let limit = crate::editor::SIZES[edit.size];
@@ -272,30 +277,7 @@ pub fn render(
         // Average the linear sensor samples before running the full film pipeline.
         let scaled = |v: u32| ((v as u64 * limit as u64 / w.max(h) as u64) as u32).max(1);
         let (dw, dh) = (scaled(w), scaled(h));
-        let span = |i: u32, a: u32, b: u32| {
-            let at = |x: u32| (x as u64 * a as u64 / b as u64) as u32;
-            at(i)..at(i + 1)
-        };
-        let mut reduced = Vec::with_capacity((dw * dh * 6) as usize);
-        for row in 0..dh {
-            for col in 0..dw {
-                let mut sum = [0u64; 3];
-                let mut count = 0;
-                for y in span(row, h, dh) {
-                    for x in span(col, w, dw) {
-                        let offset = ((y * w + x) * 6) as usize;
-                        for (c, total) in sum.iter_mut().enumerate() {
-                            let i = offset + 2 * c;
-                            *total += u16::from_le_bytes([rgb[i], rgb[i + 1]]) as u64;
-                        }
-                        count += 1;
-                    }
-                }
-                for value in sum {
-                    reduced.extend(((value / count) as u16).to_le_bytes())
-                }
-            }
-        }
+        let reduced = crate::reduce::linear(&rgb, w, h, dw, dh);
         (dw, dh, std::borrow::Cow::Owned(reduced))
     } else {
         (w, h, rgb)
@@ -479,8 +461,8 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
             let orientation = decoder.orientation()?;
 
             let (w, h) = decoder.dimensions();
-            if w as u64 * h as u64 > 80000000 {
-                return Err("预览超过 8000 万像素".into());
+            if w as u64 * h as u64 > 110000000 {
+                return Err("预览超过 1.1 亿像素".into());
             }
             let photo = image::DynamicImage::from_decoder(decoder)?;
             let mut small = if w.max(h) > limit {
@@ -500,7 +482,7 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
         let h = u32::from_le_bytes(b[8..12].try_into()?);
         if w == 0
             || h == 0
-            || w as u64 * h as u64 > 80000000
+            || w as u64 * h as u64 > 110000000
             || b.len() != 24 + w as usize * h as usize * 6
         {
             return Err("RAW 尺寸异常".into());
@@ -592,5 +574,5 @@ fn raw_budget() -> usize {
     if unsafe { GlobalMemoryStatusEx(&mut status) } == 0 {
         return 256 << 20;
     }
-    (status.available as usize / 8).min(512 << 20)
+    (status.available as usize / 8).min(672 << 20)
 }

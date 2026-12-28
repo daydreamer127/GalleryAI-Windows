@@ -22,7 +22,7 @@ private fun develop(input:DataInputStream,output:DataOutputStream,framed:Boolean
  val (id,style,params)=header
  val info=header[3].split(',').map{it.toFloat().also{n->require(n.isFinite())}}
  val w=info[0].toInt();val h=info[1].toInt()
- require(w in 1..50000 && h in 1..50000 && w.toLong()*h<=80000000)
+ require(w in 1..50000 && h in 1..50000 && w.toLong()*h<=110000000)
  fun profile():DcpProfile?{
     val len=input.readInt()
     require(len in 0..32000000)
@@ -120,7 +120,7 @@ fun main(args:Array<String>){
     "catalog"->catalog()
     "worker"->while(true){
         val size=try{input.readInt()}catch(_:EOFException){return}
-        require(size in 32..550000000)
+        require(size in 32..740000000)
         val request=Request(input,size)
         try{develop(DataInputStream(request),output,true)}
         catch(e:Exception){
