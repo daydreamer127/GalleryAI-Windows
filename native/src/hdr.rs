@@ -529,3 +529,84 @@ fn identify_external_icc() {
     }
     assert!(!display_p3(Some(b"invalid")));
 }
+
+// A relative gain map represents highlights above the edited SDR reference.
+// Grade that reference in its original primaries before converting the pair.
+pub fn post_film(
+    base: image::Rgb32FImage,
+    map: RgbImage,
+    native: bool,
+    wide: bool,
+    edit: &crate::editor::Edit,
+) -> crate::color::Result<Vec<u8>> {
+    let mut frame = image::DynamicImage::ImageRgb32F(base);
+    if edit.post {
+        let mut grade = edit.clone();
+        grade.p3 = native;
+        frame = grade.grade(frame, None, Default::default(), false)?;
+    }
+    let rgb = frame.into_rgb32f();
+    let bytes = pack(rgb.as_raw());
+    let base = RgbImage::from_raw(rgb.width(), rgb.height(), bytes).ok_or("HDR 数据异常")?;
+    Ok(encode_space(base, map, native, wide)?)
+}
+fn pack(input: &[f32]) -> Vec<u8> {
+    let mut data = vec![0u8; input.len()];
+    let mut offset = 0;
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SSE2 is guaranteed on Windows x64. Both slices cover each complete vector.
+        unsafe {
+            let z = _mm_setzero_ps();
+            while offset + 4 <= input.len() {
+                let x = _mm_loadu_ps(input.as_ptr().add(offset));
+                let clamped = _mm_min_ps(_mm_max_ps(x, z), _mm_set1_ps(1.));
+                let scaled = _mm_mul_ps(clamped, _mm_set1_ps(255.));
+                let floor = _mm_cvttps_epi32(scaled);
+                let frac = _mm_sub_ps(scaled, _mm_cvtepi32_ps(floor));
+                let i = _mm_sub_epi32(
+                    floor,
+                    _mm_castps_si128(_mm_cmpge_ps(frac, _mm_set1_ps(0.5))),
+                );
+                let short = _mm_packs_epi32(i, i);
+                data[offset..offset + 4].copy_from_slice(
+                    &_mm_cvtsi128_si32(_mm_packus_epi16(short, short)).to_le_bytes(),
+                );
+                offset += 4;
+            }
+        }
+    }
+    for i in offset..input.len() {
+        data[i] = (input[i] * 255.).round() as u8;
+    }
+    data
+}
+#[test]
+fn vector_packing_matches_scalar() {
+    let mut samples: Vec<_> = (-123..12013).map(|i| i as f32 / 10001.).collect();
+    samples.extend([f32::NAN, f32::INFINITY, 0.5, 0., 1.]);
+    assert_eq!(
+        pack(&samples),
+        samples
+            .iter()
+            .map(|v| (v * 255.).round() as u8)
+            .collect::<Vec<_>>()
+    )
+}
+#[test]
+fn hdr_grade_preserves_gain_and_changes_base() -> crate::color::Result<()> {
+    let base = image::Rgb32FImage::from_pixel(32, 32, image::Rgb([0.3; 3]));
+    let gain = RgbImage::from_pixel(16, 16, image::Rgb([120; 3]));
+    let mut e = crate::editor::Edit::default();
+    let before = post_film(base.clone(), gain.clone(), false, false, &e)?;
+    e.post = true;
+    e.values[0] = 100;
+    let after = post_film(base, gain, false, false, &e)?;
+    assert!(
+        image::load_from_memory(&after)?.to_rgb8()[(5, 5)][0]
+            > image::load_from_memory(&before)?.to_rgb8()[(5, 5)][0]
+    );
+    assert!(after.windows(2).filter(|p| *p == [255, 216]).count() >= 2);
+    Ok(())
+}

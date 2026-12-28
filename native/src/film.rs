@@ -179,7 +179,11 @@ pub fn render(
     jpeg: bool,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let finish = |image: image::DynamicImage, native: bool| {
-        let photo = crop.apply(image);
+        let photo = if crop == Default::default() {
+            image
+        } else {
+            crop.apply(image)
+        };
         let (photo, native) = edit.after_film(photo, native, wide)?;
         if jpeg {
             crate::editor::jpeg_profile(photo, p, edit.exif, wide, native)
@@ -192,7 +196,9 @@ pub fn render(
         // camera extensions intact for its own spectral pipeline.
         let result = if ext(p) == "raw" {
             let temp = tempfile::Builder::new().suffix(".tif").tempfile()?;
-            crate::editor::Edit::default().decode_input(p)?.save(temp.path())?;
+            crate::editor::Edit::default()
+                .decode_input(p)?
+                .save(temp.path())?;
             crate::jtl::render(temp.path(), &format!("{l}/tif/tif"))?
         } else if matches!(ext(p).as_str(), "avif" | "gif" | "heif" | "heic" | "bmp") {
             let temp = tempfile::Builder::new().suffix(".png").tempfile()?;
@@ -335,7 +341,38 @@ pub fn render(
     if let Some(bytes) = log {
         field(&bytes)
     }
-    let b = run(&packet, &rgb)?;
+    // The packet includes exact DCP/LUT payloads, WB, dimensions and engine parameters.
+    // Keep only one preview result. Never substitute a proxy for an export.
+    type FilmKey = (PathBuf, u64, std::time::SystemTime, Vec<u8>);
+    static LAST_FILM: std::sync::Mutex<Option<(FilmKey, std::sync::Arc<Vec<u8>>)>> =
+        std::sync::Mutex::new(None);
+    let meta = p.metadata()?;
+    let cacheable = preview && packet.len() < 8 * 1024 * 1024 && (w as u64 * h as u64) <= 6_000_000;
+    let stamp = meta.modified()?;
+    let hit = if cacheable {
+        LAST_FILM
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|((path, len, time, data), _)| {
+                path == p && *len == meta.len() && *time == stamp && *data == packet
+            })
+            .map(|(_, b)| b.clone())
+    } else {
+        None
+    };
+    crate::job::check()?;
+    let b = if let Some(b) = hit {
+        b
+    } else {
+        let b = std::sync::Arc::new(run(&packet, &rgb)?);
+        if cacheable {
+            *LAST_FILM.lock().unwrap() =
+                Some(((p.to_owned(), meta.len(), stamp, packet.clone()), b.clone()));
+        }
+        b
+    };
+    crate::job::check()?;
     drop(rgb);
     drop(packet);
     let n = w as usize * h as usize * 12;
@@ -346,31 +383,65 @@ pub fn render(
         }
         let map =
             image::RgbImage::from_raw(w / 2, h / 2, b[n + 1..].to_vec()).ok_or("增益图无效")?;
-        let rgb = b[..n]
-            .chunks_exact(4)
-            .map(|c| (f32::from_le_bytes(c.try_into().unwrap()) * 255.).round() as u8)
-            .collect();
-        let base = image::RgbImage::from_raw(w, h, rgb).ok_or("底图无效")?;
+        let native = b[n] == 1;
         let (x, y, cw, ch) = crop.bounds(w, h);
         if cw < 2 || ch < 2 {
             return Err("HDR 裁剪尺寸过小".into());
         }
-        let (base, map) = if cw == w && ch == h {
-            (base, map)
+        // Read only the selected rectangle. Keep unedited HDR at three bytes
+        // per pixel; avoid allocating another full-sized floating-point frame.
+        let mut rgb = Vec::new();
+        let mut bytes = Vec::new();
+        let count = cw as usize * ch as usize * 3;
+        if edit.post {
+            rgb.try_reserve_exact(count)?
         } else {
-            (
-                image::imageops::crop_imm(&base, x, y, cw, ch).to_image(),
-                image::RgbImage::from_fn(cw / 2, ch / 2, |i, j| {
-                    *map.get_pixel((x / 2 + i).min(w / 2 - 1), (y / 2 + j).min(h / 2 - 1))
-                }),
-            )
+            bytes.try_reserve_exact(count)?
+        }
+        for row in y..y + ch {
+            crate::job::check()?;
+            let pos = (row as usize * w as usize + x as usize) * 12;
+            let values = b[pos..pos + cw as usize * 12]
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()));
+            if edit.post {
+                rgb.extend(values)
+            } else {
+                bytes.extend(values.map(|v| (v * 255.).round() as u8))
+            }
+        }
+        drop(b);
+        let map = if cw == w && ch == h {
+            map
+        } else {
+            image::RgbImage::from_fn(cw / 2, ch / 2, |i, j| {
+                *map.get_pixel((x / 2 + i).min(w / 2 - 1), (y / 2 + j).min(h / 2 - 1))
+            })
         };
-        return Ok(crate::hdr::encode_space(base, map, b[n] == 1, wide)?);
+        if !edit.post {
+            let base = image::RgbImage::from_raw(cw, ch, bytes).ok_or("HDR 底图无效")?;
+            return Ok(crate::hdr::encode_space(base, map, native, wide)?);
+        }
+        let base = image::Rgb32FImage::from_raw(cw, ch, rgb).ok_or("HDR 底图无效")?;
+        return crate::hdr::post_film(base, map, native, wide, edit);
     }
     if b.len() != n + usize::from(wide) {
         return Err("显影数据长度异常".into());
     }
     let native = wide && b[n] == 1;
+    if edit.post && native == wide {
+        let pixels = b[..n]
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+            .collect();
+        drop(b);
+        return finish(
+            image::DynamicImage::ImageRgb32F(
+                image::Rgb32FImage::from_raw(w, h, pixels).ok_or("浮点成片无效")?,
+            ),
+            native,
+        );
+    }
     let pix = b[..n]
         .chunks_exact(4)
         .map(|a| (f32::from_le_bytes(a.try_into().unwrap()).clamp(0., 1.) * 65535.).round() as u16)

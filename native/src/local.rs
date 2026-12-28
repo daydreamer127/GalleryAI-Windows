@@ -88,3 +88,48 @@ fn local_light() {
     assert_eq!(grade(rgb, p, 0., true), rgb);
     assert!((linear(grade(rgb, p, 1., true)[0]) - 2. * linear(0.4)).abs() < 1e-5);
 }
+
+// Smooth uncertain predictions only within similar colours. Preserve strong boundaries.
+pub fn refine(mask: &mut [u8], proxy: &image::RgbImage) {
+    if mask.len() != 6400 || proxy.width() == 0 || proxy.height() == 0 {
+        return;
+    }
+    let guide = image::imageops::thumbnail(proxy, 80, 80);
+    let original = mask.to_vec();
+    for y in 0u32..80 {
+        for x in 0u32..80 {
+            let i = (y * 80 + x) as usize;
+            let mut sum = 0.;
+            let mut norm = 0.;
+            for v in y.saturating_sub(1)..=(y + 1).min(79) {
+                for u in x.saturating_sub(1)..=(x + 1).min(79) {
+                    let d = (0..3)
+                        .map(|c| guide[(x, y)][c].abs_diff(guide[(u, v)][c]) as f32)
+                        .sum::<f32>();
+                    let spatial = if x == u && y == v {
+                        4.
+                    } else if x == u || y == v {
+                        2.
+                    } else {
+                        1.
+                    };
+                    let w = spatial / (1. + (d / 40.).powi(2));
+                    norm += w;
+                    sum += w * original[(v * 80 + u) as usize] as f32;
+                }
+            }
+            mask[i] = (sum / norm).round().clamp(0., 16.) as u8;
+        }
+    }
+}
+#[test]
+fn mask_respects_strong_edges() {
+    let im = image::RgbImage::from_fn(80, 80, |x, _| image::Rgb([if x < 40 { 0 } else { 255 }; 3]));
+    let mut m: Vec<u8> = (0..6400)
+        .map(|i| if i % 80 < 40 { 0 } else { 16 })
+        .collect();
+    m[20 * 80 + 5] = 16;
+    refine(&mut m, &im);
+    assert_eq!(&m[39..41], &[0, 16]);
+    assert!(m[20 * 80 + 5] < 8);
+}

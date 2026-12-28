@@ -13,11 +13,10 @@ fn record(path: &PathBuf) -> Option<PathBuf> {
     )
 }
 impl Gallery {
-    pub fn remember(&mut self) {
+    fn recipe(&self) -> Value {
         let Some(path) = self.photos.get(self.index) else {
-            return;
+            return Value::Null;
         };
-        let Some(file) = record(path) else { return };
         let get = |n: usize| self.profiles.get(n.wrapping_sub(1));
         let a = &self.edit;
         let c = self.crop;
@@ -28,6 +27,50 @@ impl Gallery {
             "source":get(self.source),"target":get(self.target),"profile":get(a.profile),
             "curves":a.grade.curves,"hsl":a.grade.hsl,"post":a.post,"linear_ev":a.linear_ev,"local":a.local,"region":a.region,"zones":a.zones,"values":a.values,"tone":a.look,"auto":a.auto,"wb":a.auto_wb,"skin":a.skin,"cube":a.cube
         });
+        data
+    }
+    pub fn begin_history(&mut self) {
+        let mut state = self.recipe();
+        if let Some(copies) = self
+            .photos
+            .get(self.index)
+            .and_then(record)
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|mut v| v.get_mut("copies").map(Value::take))
+        {
+            state["copies"] = copies;
+        }
+        self.timeline.reset(state);
+    }
+    pub fn remember(&mut self) {
+        if self.photos.get(self.index).is_none() {
+            return;
+        }
+        self.timeline.push(self.recipe());
+        self.persist_recipe();
+    }
+    pub fn recall(&mut self, n: usize, cx: &mut Context<Self>) {
+        let Some(path) = self.photos.get(self.index).cloned() else {
+            return;
+        };
+        if let Some(state) = self.timeline.select(n) {
+            self.apply_recipe(&state);
+            self.persist_recipe();
+            self.result = None;
+            self.proof = None;
+            self.before = false;
+            self.request(path, cx);
+            self.schedule_preview(cx);
+        } else {
+            self.msg = "没有可用的编辑记录".into();
+        }
+    }
+    pub fn persist_recipe(&mut self) {
+        let Some(file) = self.photos.get(self.index).and_then(record) else {
+            return;
+        };
+        let data = self.timeline.save();
         let result = (|| -> std::io::Result<()> {
             let dir = file.parent().unwrap();
             fs::create_dir_all(dir)?;
@@ -63,6 +106,9 @@ impl Gallery {
         if data["path"] != json!(path) {
             return;
         }
+        self.apply_recipe(&data);
+    }
+    fn apply_recipe(&mut self, data: &Value) {
         if let Ok([ratio, zoom, x, y]) = serde_json::from_value::<[i32; 4]>(data["crop"].clone()) {
             if (ratio as usize) < crop::RATIOS.len()
                 && (0..=200).contains(&zoom)

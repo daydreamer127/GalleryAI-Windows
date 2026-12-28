@@ -1,0 +1,279 @@
+use super::*;
+use std::{cell::Cell, rc::Rc, time::Duration};
+#[derive(Default)]
+pub struct Studio {
+    pub left: bool,
+    pub right: bool,
+    pub paused: bool,
+    pub running: bool,
+    pending: bool,
+    pub queued: bool,
+    pub automatic: bool,
+    pub version: u64,
+    pub drag: Option<(usize, Bounds<Pixels>)>,
+    pub widths: [f32; 2],
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+impl Studio {
+    pub fn invalidate(&mut self) {
+        self.version += 1;
+        self.queued = false;
+        self.pending = false;
+        if let Some(c) = self.cancel.take() {
+            c.store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+impl Gallery {
+    pub fn schedule_preview(&mut self, cx: &mut Context<Self>) {
+        // Throttle ordinary drags rather than postponing every frame until mouse-up.
+        let dragging = self.ordinary && self.studio.drag.is_some();
+        if dragging && (self.studio.pending || self.studio.running) {
+            return;
+        }
+        self.studio.invalidate();
+        if self.studio.paused
+            || self.busy
+            || self.cropping
+            || self.lib.grid
+            || self
+                .photos
+                .get(self.index)
+                .is_none_or(|p| metadata::video(p))
+        {
+            return;
+        }
+        let e = &self.modes[self.engine].0;
+        if !self.ordinary
+            && e != "jtl"
+            && (self.source == 0 || (e.starts_with("leica_m") && self.target == 0))
+        {
+            return;
+        }
+        let ticket = self.studio.version;
+        self.studio.pending = true;
+        let delay = if dragging {
+            32
+        } else if self.ordinary {
+            85
+        } else {
+            420
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(delay))
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                if ticket == s.studio.version {
+                    s.studio.pending = false;
+                }
+                if ticket != s.studio.version || s.busy || s.lib.grid {
+                    return;
+                }
+                if s.studio.running {
+                    s.studio.queued = true;
+                    return;
+                }
+                s.studio.automatic = true;
+                s.develop(false, true, false, cx);
+                s.studio.automatic = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn range(&self, id: usize) -> (i32, i32, i32, i32) {
+        match id {
+            100.. => {
+                let o = &controls::options(&self.modes[self.engine].0, self.look)[id - 100];
+                let units = |v: f64| (v * 1000.).round() as i32;
+                let number = |k: &str| {
+                    o[k].as_f64()
+                        .or_else(|| o[k].as_str()?.parse().ok())
+                        .unwrap_or(0.)
+                };
+                let v = self
+                    .settings
+                    .0
+                    .get(o["k"].as_str().unwrap())
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or_else(|| number("d"));
+                (
+                    units(number("min")),
+                    units(number("max")),
+                    units(number("d")),
+                    units(v),
+                )
+            }
+            0..=5 => (
+                if id == 0 { -400 } else { 0 },
+                [400, 200, 200, 100, 100, 100][id],
+                [0, 100, 100, 100, 100, 100][id],
+                self.edit.values[id],
+            ),
+            6..=8 => (-100, 100, 0, self.edit.zones[id - 6]),
+            9..=14 => {
+                let i = id - 9;
+                (
+                    local::bounds(i, -999),
+                    local::bounds(i, 999),
+                    local::DEFAULT[i],
+                    self.edit.local[i],
+                )
+            }
+            15..=17 => (
+                -100,
+                100,
+                0,
+                self.edit.grade.hsl[self.edit.grade.band][id - 15],
+            ),
+            _ => (
+                0,
+                100,
+                grading::ID[id - 18],
+                self.edit.grade.curves[self.edit.grade.channel][id - 18],
+            ),
+        }
+    }
+    fn set_value(&mut self, id: usize, value: i32) {
+        if id >= 100 {
+            let o = &controls::options(&self.modes[self.engine].0, self.look)[id - 100];
+            let step = (o["step"].as_f64().unwrap() * 1000.).round().max(1.) as i32;
+            let (lo, hi, default, _) = self.range(id);
+            let v = (default + ((value - default) as f64 / step as f64).round() as i32 * step)
+                .clamp(lo, hi);
+            self.settings.0.insert(
+                o["k"].as_str().unwrap().into(),
+                (v as f64 / 1000.).to_string(),
+            );
+            return;
+        }
+        let a = &mut self.edit;
+        match id {
+            0..=5 => a.values[id] = value,
+            6..=8 => a.zones[id - 6] = value,
+            9..=14 => a.local[id - 9] = value,
+            15..=17 => a.grade.hsl[a.grade.band][id - 15] = value,
+            _ => a.grade.curves[a.grade.channel][id - 18] = value,
+        }
+    }
+    pub fn adjust_drag(&mut self, pos: Point<Pixels>, reset: bool, cx: &mut Context<Self>) {
+        let Some((id, b)) = self.studio.drag else {
+            return;
+        };
+        if (30..=31).contains(&id) {
+            let i = id - 30;
+            let delta = f32::from(pos.x - b.origin.x) * if i == 0 { 1. } else { -1. };
+            self.studio.widths[i] = if reset {
+                0.
+            } else {
+                (f32::from(b.size.width) + delta).clamp(160., 430.)
+            };
+        } else {
+            let (lo, hi, default, old) = self.range(id);
+            let frac = if (18..23).contains(&id) {
+                1. - f32::from(pos.y - b.origin.y) / f32::from(b.size.height).max(1.)
+            } else {
+                f32::from(pos.x - b.origin.x) / f32::from(b.size.width).max(1.)
+            };
+            let v = if reset {
+                default
+            } else {
+                lo + (frac.clamp(0., 1.) * (hi - lo) as f32).round() as i32
+            };
+            self.set_value(id, v);
+            if old != v {
+                self.schedule_preview(cx)
+            }
+        }
+        if reset {
+            self.end_drag(cx)
+        }
+        cx.notify();
+    }
+    pub fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some((id, _)) = self.studio.drag.take() {
+            if !(30..=31).contains(&id) {
+                self.remember();
+                self.schedule_preview(cx)
+            }
+            cx.notify()
+        }
+    }
+    pub fn splitter(&self, i: usize, width: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("resize", i))
+            .w(px(8.))
+            .flex_shrink_0()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .rounded_full()
+                    .w(px(3.))
+                    .h(px(38.))
+                    .bg(rgb(self.theme.line)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, ev: &MouseDownEvent, _, cx| {
+                    s.studio.drag =
+                        Some((30 + i, Bounds::new(ev.position, size(px(width), px(1.)))));
+                    if ev.click_count == 2 {
+                        s.adjust_drag(ev.position, true, cx)
+                    }
+                }),
+            )
+    }
+    pub fn slider(&self, id: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (lo, hi, _, value) = self.range(id);
+        let fraction = ((value - lo) as f32 / (hi - lo).max(1) as f32).clamp(0., 1.);
+        let t = self.theme;
+        let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+        let a = area.clone();
+        div()
+            .id(("slider", id))
+            .w_full()
+            .h(px(19.))
+            .flex_shrink_0()
+            .cursor_pointer()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, win, _| {
+                        a.set(b);
+                        let w = f32::from(b.size.width);
+                        let at = |x: f32, y: f32| b.origin + point(px(x), px(y));
+                        win.paint_quad(fill(
+                            Bounds::new(at(0., 8.), size(px(w), px(3.))),
+                            rgb(t.line),
+                        ));
+                        win.paint_quad(fill(
+                            Bounds::new(at(0., 8.), size(px(w * fraction), px(3.))),
+                            rgb(t.accent),
+                        ));
+                        win.paint_quad(fill(
+                            Bounds::new(
+                                at((fraction * w - 3.).clamp(0., (w - 6.).max(0.)), 3.),
+                                size(px(6.), px(13.)),
+                            ),
+                            rgb(t.accent),
+                        ));
+                    },
+                )
+                .size_full(),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, ev: &MouseDownEvent, _, cx| {
+                    if s.busy {
+                        return;
+                    }
+                    s.studio.drag = Some((id, area.get()));
+                    s.adjust_drag(ev.position, ev.click_count == 2, cx)
+                }),
+            )
+    }
+}

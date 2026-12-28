@@ -142,6 +142,11 @@ pub fn render(path: &std::path::Path, spec: &str) -> io::Result<Vec<u8>> {
         .map_err(|e| io::Error::other(format!("JTL 无法启动 · {e}")))?;
     let start = Instant::now();
     let status = loop {
+        if let Err(err) = crate::job::check() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err);
+        }
         if let Some(status) = child.try_wait()? {
             break status;
         }

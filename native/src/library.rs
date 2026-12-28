@@ -56,6 +56,7 @@ pub struct Library {
     pub ai: bool,
     cols: usize,
     scores: HashMap<PathBuf, u8>,
+    signatures: HashMap<PathBuf, selection::Signature>,
     sort: usize,
     select: bool,
     selected: BTreeSet<usize>,
@@ -82,6 +83,7 @@ impl Library {
             ai: false,
             cols: 4,
             scores: Default::default(),
+            signatures: Default::default(),
             sort: 0,
             select: false,
             selected: Default::default(),
@@ -156,6 +158,7 @@ impl Gallery {
                 s.lib.epoch += 1;
                 s.lib.pending.clear();
                 s.lib.scores.clear();
+                s.lib.signatures.clear();
                 s.lib.selected.clear();
                 s.lib.select = false;
                 for (p, stamp) in list.iter().zip(stamps) {
@@ -177,6 +180,7 @@ impl Gallery {
                     .unwrap_or(0);
                 s.lib.grid = replace || s.photos.len() != 1;
                 if s.photos.is_empty() {
+                    s.studio.invalidate();
                     s.generation += 1;
                     s.analysis = None;
                     s.analyzing = false;
@@ -288,6 +292,7 @@ impl Gallery {
             }
         }
         self.lib.scores.clear();
+        self.lib.signatures.clear();
         self.lib.ratings.clear();
         self.lib.minimum = 0;
         self.favorites.clear();
@@ -429,6 +434,22 @@ impl Gallery {
             4 => {
                 self.lib.select = !self.lib.select;
                 self.lib.selected.clear()
+            }
+            90 => {
+                let rows = self
+                    .visible
+                    .iter()
+                    .filter_map(|&i| {
+                        let p = &self.photos[i];
+                        Some((i, *self.lib.scores.get(p)?, *self.lib.signatures.get(p)?))
+                    })
+                    .collect();
+                self.lib.selected = selection::shortlist(rows).into_iter().collect();
+                self.lib.select = true;
+                self.msg = format!(
+                    "已在评分照片中按相似度优选 {} 张，未修改原图或星级",
+                    self.lib.selected.len()
+                );
             }
             5 => self.lib.selected = self.visible.iter().copied().collect(),
             6 | 7 => {
@@ -601,6 +622,9 @@ impl Gallery {
                 false,
                 cx,
             ));
+            if !self.lib.signatures.is_empty() && self.lib.selected.is_empty() {
+                tools = tools.child(self.btn(950000090, "相似照片优选".into(), false, cx));
+            }
             if self.lib.select && !self.lib.selected.is_empty() {
                 for (i, format) in ["JPEG", "TIFF"].iter().enumerate() {
                     tools = tools.child(self.btn(
@@ -882,6 +906,7 @@ impl Gallery {
             let mut error = String::new();
             let mut fallback = 0;
             let mut scores = HashMap::new();
+            let mut signatures = HashMap::new();
             for chunk in paths.chunks(if mode == 28 { 12 } else { 1 }) {
                 if stop.load(Ordering::Relaxed) {
                     break;
@@ -890,10 +915,11 @@ impl Gallery {
                 let edit = edit.clone();
                 let profile = profile.clone();
                 let model = nima.clone();
-                let (rows, missed) = cx
+                let (rows, missed, hashes) = cx
                     .background_executor()
                     .spawn(async move {
                         let mut rows: Vec<(PathBuf, Result<u8, String>)> = vec![];
+                        let mut hashes = Vec::new();
                         let mut samples = vec![];
                         let mut indices = vec![];
                         for p in batch {
@@ -901,6 +927,7 @@ impl Gallery {
                                 film::preview_at(&p, 360).map(|pic| {
                                     let rgb = intelligence::photo(&pic).into_rgb8();
                                     let score = selection::quality(&rgb);
+                                    hashes.push((p.clone(), selection::signature(&rgb)));
                                     if model.is_some() {
                                         samples.push(rgb);
                                         indices.push(rows.len());
@@ -935,9 +962,10 @@ impl Gallery {
                                 }
                             }
                         }
-                        (rows, missed)
+                        (rows, missed, hashes)
                     })
                     .await;
+                signatures.extend(hashes);
                 fallback += missed;
                 for (path, r) in rows {
                     match r {
@@ -966,6 +994,7 @@ impl Gallery {
             let _ = this.update(cx, |s, cx| {
                 s.indexing = false;
                 if mode == 28 && !scores.is_empty() {
+                    s.lib.signatures = signatures;
                     s.lib.scores = scores;
                     s.lib.sort = 3;
                     s.order();

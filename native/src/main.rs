@@ -13,19 +13,24 @@ mod hdr;
 mod history;
 mod inspect;
 mod intelligence;
+mod job;
 mod jtl;
 mod library;
 mod local;
 mod metadata;
 mod search_input;
 mod selection;
+mod studio;
 mod theme;
+mod timeline;
 mod viewer;
 use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
     theme: theme::Theme,
     extra_tools: bool,
+    timeline: timeline::Timeline,
+    studio: studio::Studio,
     monitor_path: String,
     monitor_epoch: u64,
     inspect: inspect::Inspect,
@@ -175,6 +180,8 @@ impl Gallery {
         Self {
             theme: theme::Theme::load(),
             extra_tools: false,
+            timeline: Default::default(),
+            studio: Default::default(),
             monitor_path: String::new(),
             monitor_epoch: 0,
             lib: library::Library::new(cx),
@@ -425,6 +432,7 @@ impl Gallery {
         self.lib.confirm = None;
         self.lib.review.clear();
         self.generation += 1;
+        self.studio.drag = None;
         self.inspect = Default::default();
         self.view.divider = 0.5;
         self.analysis = None;
@@ -438,6 +446,8 @@ impl Gallery {
         self.source = 0;
         self.target = 0;
         self.restore();
+        self.begin_history();
+        self.studio.invalidate();
         if self.source == 0 {
             self.match_camera(false, cx)
         }
@@ -462,12 +472,12 @@ impl Gallery {
     fn request(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.lib.confirm = None;
         self.lib.review.clear();
-        if let Some(old) = self.histogram.take() {
-            cx.drop_image(old, None)
+        // Keep the current frame visible until its replacement has decoded.
+        if self.proof.as_ref().is_none_or(|f| f.path() != path) {
+            self.preview = None;
+            self.inspect.managed = None;
+            self.update_crop(cx);
         }
-        self.preview = None;
-        self.inspect.managed = None;
-        self.update_crop(cx);
         self.requested = Some(path.clone());
         if let Some(i) = self.cache.iter().position(|(p, _, _)| p == &path) {
             let pair = self.cache.remove(i).unwrap();
@@ -715,10 +725,7 @@ impl Gallery {
         let (src, dst) = (get(self.source), get(self.target));
         let settings = self.settings.clone();
         let crop = self.crop;
-        if hdr && !ordinary && edit.post {
-            self.msg = "导出原生 HDR 前请关闭胶片后调色".into();
-            return;
-        }
+
         if hdr && !settings.hdr(&e) {
             return;
         }
@@ -731,13 +738,29 @@ impl Gallery {
             "tif".into()
         };
         let wide = edit.p3 && format != 2;
-        self.busy = true;
-        self.msg = "正在本地显影…".into();
+        let automatic = self.studio.automatic;
+        if automatic {
+            self.studio.running = true;
+        } else {
+            self.studio.invalidate();
+            self.busy = true
+        }
+        let ticket = self.studio.version;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.studio.cancel = Some(cancel.clone());
+        self.msg = if automatic {
+            "正在更新预览…"
+        } else {
+            "正在本地显影…"
+        }
+        .into();
         cx.spawn(async move |this, cx| {
             let r = cx
                 .background_executor()
                 .spawn(async move {
+                    let _guard = job::Scope::new(cancel);
                     (|| -> Result<(PathBuf, Option<tempfile::NamedTempFile>), String> {
+                        job::check().map_err(|e| e.to_string())?;
                         let b = (|| -> color::Result<Vec<u8>> {
                             if format == 2 {
                                 return Ok(fs::read(&p)?);
@@ -781,6 +804,7 @@ impl Gallery {
                             Ok(jpg)
                         })()
                         .map_err(|err| err.to_string())?;
+                        job::check().map_err(|e| e.to_string())?;
                         let (e, l) = if format == 2 {
                             ("original".into(), "copy".into())
                         } else if ordinary {
@@ -814,6 +838,7 @@ impl Gallery {
                             if path.exists() {
                                 continue;
                             }
+                            job::check().map_err(|e| e.to_string())?;
                             f.persist_noclobber(&path).map_err(|x| x.to_string())?;
                             return Ok((path, None));
                         }
@@ -822,7 +847,19 @@ impl Gallery {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
-                s.busy = false;
+                if automatic {
+                    s.studio.running = false;
+                    if std::mem::take(&mut s.studio.queued) {
+                        s.schedule_preview(cx)
+                    }
+                } else {
+                    s.busy = false
+                }
+                if ticket != s.studio.version {
+                    cx.notify();
+                    return;
+                }
+                s.studio.cancel = None;
                 match r {
                     Ok((p, temp)) => {
                         if format == 2 {
@@ -830,7 +867,9 @@ impl Gallery {
                             cx.notify();
                             return;
                         }
-                        s.cropping = false;
+                        if !automatic {
+                            s.cropping = false;
+                        }
                         s.proof = temp;
                         s.msg = if preview {
                             if hdr {
@@ -885,13 +924,18 @@ impl Gallery {
                 window.focus(&s.focus);
                 if id!=950000017{s.lib.confirm=None}
                 if id!=950000009{s.lib.clear=false}
-                if s.busy {
-                    return;
-                }
+                if id==960_000_018{s.studio.invalidate();s.msg="已请求取消显影".into();cx.notify();return}
+                if s.busy {return;}
+                if id==4 || id==950000000 || id==920_000_001{s.studio.invalidate()}
                 if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
                     s.msg = "参数已修改，请重新预览".into();
                 }
                 match id {
+                    960_000_000..=960_000_013=>s.recall(id-960_000_000,cx),
+                    960_000_014=>{if s.timeline.copy(){s.persist_recipe();s.msg="已保存虚拟副本".into()}else{s.msg="每张照片最多保存 12 个副本".into()}},
+                    960_000_015=>{s.studio.paused=!s.studio.paused;if !s.studio.paused{s.schedule_preview(cx)}else{s.studio.invalidate()}},
+                    960_000_016=>s.studio.left=!s.studio.left,
+                    960_000_017=>s.studio.right=!s.studio.right,
                     940_000_018 => s.extra_tools = !s.extra_tools,
                     940_000_017 => {
                         if let Err(err) = s.theme.toggle() {
@@ -983,7 +1027,7 @@ impl Gallery {
                             }
                             32 => s.fine = !s.fine,
                             19 => s.view.actual(),
-                            74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。原生 HDR 请关闭叠加"}else{"保留原版胶片输出"}.into();}
+                            74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。HDR 保留原生增益图"}else{"保留原版胶片输出"}.into();}
 
                             77=>s.edit.grade.channel=(s.edit.grade.channel+1)%4,
                             78=>s.edit.grade.band=(s.edit.grade.band+1)%8,
@@ -1091,7 +1135,8 @@ impl Gallery {
                                 s.request(p, cx)
                             }
                         } else {
-                            s.update_crop(cx)
+                            s.update_crop(cx);
+                            s.schedule_preview(cx);
                         }
                     }
                     920_000_002 => s.develop(false, false, true, cx),
@@ -1130,7 +1175,7 @@ impl Gallery {
                         s.load(cx)
                     }
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember()}
+                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember();if !matches!(id,930_000_077|930_000_078|930_000_060){s.schedule_preview(cx)}}
                 cx.notify()
             }))
     }
@@ -1138,6 +1183,21 @@ impl Gallery {
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = f32::from(window.viewport_size().width) < 1120.;
+        let width = f32::from(window.viewport_size().width);
+        let lw = if self.studio.widths[0] > 0. {
+            self.studio.widths[0].min(width * 0.27)
+        } else if compact {
+            180.
+        } else {
+            214.
+        };
+        let rw = if self.studio.widths[1] > 0. {
+            self.studio.widths[1].clamp(260., (width * 0.34).max(260.))
+        } else if compact {
+            266.
+        } else {
+            286.
+        };
         let short = f32::from(window.viewport_size().height) < 740.;
         let t = self.theme;
         self.inspect_preview(cx);
@@ -1162,7 +1222,7 @@ impl Render for Gallery {
         let left = div()
             .flex()
             .flex_col()
-            .w(px(if compact { 180. } else { 214. }))
+            .w(px(lw))
             .flex_shrink_0()
             .bg(rgb(self.inspect.tint(t.panel, 2)))
             .border_1()
@@ -1263,7 +1323,7 @@ impl Render for Gallery {
             .id("controls")
             .flex()
             .flex_col()
-            .w(px(if compact { 266. } else { 286. }))
+            .w(px(rw))
             .flex_shrink_0()
             .overflow_hidden()
             .bg(rgb(self.inspect.tint(t.panel, 2)))
@@ -1520,54 +1580,78 @@ impl Render for Gallery {
                 } else {
                     [t.text, 0xff807b, 0xe2a2ff, 0x76b5ff]
                 })[g.channel];
+                let area = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+                let a2 = area.clone();
                 panel = panel.child(
-                    div().p_2().bg(rgb(t.panel)).rounded_lg().child(
-                        canvas(
-                            |_, _, _| (),
-                            move |bounds, _, win, _| {
-                                let w = f32::from(bounds.size.width).max(1.);
-                                let h = f32::from(bounds.size.height);
-                                let pos = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
-                                for i in 1..4 {
-                                    let f = i as f32 / 4.;
-                                    win.paint_quad(fill(
-                                        Bounds::new(pos(w * f, 0.), size(px(1.), px(h))),
-                                        rgb(t.line),
-                                    ));
-                                    win.paint_quad(fill(
-                                        Bounds::new(pos(0., h * f), size(px(w), px(1.))),
-                                        rgb(t.line),
-                                    ));
+                    div()
+                        .id("curve-drag")
+                        .p_2()
+                        .bg(rgb(t.panel))
+                        .rounded_lg()
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |s, ev: &MouseDownEvent, _, cx| {
+                                if s.busy {
+                                    return;
                                 }
-                                let mut previous = h * (1. - points[0] as f32 / 100.);
-                                for i in 0..=w as usize {
-                                    let y = h * (1. - grading::curve(points, i as f32 / w));
-                                    win.paint_quad(fill(
-                                        Bounds::new(
-                                            pos(i as f32, y.min(previous)),
-                                            size(px(1.5), px((y - previous).abs() + 1.5)),
-                                        ),
-                                        rgb(ink),
-                                    ));
-                                    previous = y;
-                                }
-                                for (i, v) in points.iter().enumerate() {
-                                    win.paint_quad(fill(
-                                        Bounds::new(
-                                            pos(
-                                                w * i as f32 / 4. - 3.,
-                                                h * (1. - *v as f32 / 100.) - 3.,
-                                            ),
-                                            size(px(6.), px(6.)),
-                                        ),
-                                        rgb(ink),
-                                    ));
-                                }
-                            },
+                                let b = area.get();
+                                let i = (4. * f32::from(ev.position.x - b.origin.x)
+                                    / f32::from(b.size.width).max(1.))
+                                .round()
+                                .clamp(0., 4.) as usize;
+                                s.studio.drag = Some((18 + i, b));
+                                s.adjust_drag(ev.position, ev.click_count == 2, cx)
+                            }),
                         )
-                        .w_full()
-                        .h(px(110.)),
-                    ),
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |bounds, _, win, _| {
+                                    a2.set(bounds);
+                                    let w = f32::from(bounds.size.width).max(1.);
+                                    let h = f32::from(bounds.size.height);
+                                    let pos = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+                                    for i in 1..4 {
+                                        let f = i as f32 / 4.;
+                                        win.paint_quad(fill(
+                                            Bounds::new(pos(w * f, 0.), size(px(1.), px(h))),
+                                            rgb(t.line),
+                                        ));
+                                        win.paint_quad(fill(
+                                            Bounds::new(pos(0., h * f), size(px(w), px(1.))),
+                                            rgb(t.line),
+                                        ));
+                                    }
+                                    let mut previous = h * (1. - points[0] as f32 / 100.);
+                                    for i in 0..=w as usize {
+                                        let y = h * (1. - grading::curve(points, i as f32 / w));
+                                        win.paint_quad(fill(
+                                            Bounds::new(
+                                                pos(i as f32, y.min(previous)),
+                                                size(px(1.5), px((y - previous).abs() + 1.5)),
+                                            ),
+                                            rgb(ink),
+                                        ));
+                                        previous = y;
+                                    }
+                                    for (i, v) in points.iter().enumerate() {
+                                        win.paint_quad(fill(
+                                            Bounds::new(
+                                                pos(
+                                                    w * i as f32 / 4. - 3.,
+                                                    h * (1. - *v as f32 / 100.) - 3.,
+                                                ),
+                                                size(px(6.), px(6.)),
+                                            ),
+                                            rgb(ink),
+                                        ));
+                                    }
+                                },
+                            )
+                            .w_full()
+                            .h(px(110.)),
+                        ),
                 );
                 for i in 0..8 {
                     if i == 5 {
@@ -1590,16 +1674,18 @@ impl Render for Gallery {
                             if i == 5 { "°" } else { "%" }
                         )
                     };
-                    panel = panel.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .py_1()
-                            .child(button(80 + i * 2, "−".into(), false, cx))
-                            .child(title)
-                            .child(button(81 + i * 2, "+".into(), false, cx)),
-                    );
+                    panel = panel
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .py_1()
+                                .child(button(80 + i * 2, "−".into(), false, cx))
+                                .child(title)
+                                .child(button(81 + i * 2, "+".into(), false, cx)),
+                        )
+                        .child(self.slider(if i < 5 { 18 + i } else { 15 + i - 5 }, cx));
                 }
                 panel = panel.child(button(96, "重置当前色段".into(), false, cx));
                 panel = panel.child(button(
@@ -1617,29 +1703,33 @@ impl Render for Gallery {
                     } else {
                         format!("{}%", a.local[i])
                     };
-                    panel = panel.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .py_1()
-                            .child(button(62 + i * 2, "−".into(), false, cx))
-                            .child(format!("{title} {v}"))
-                            .child(button(63 + i * 2, "+".into(), false, cx)),
-                    );
+                    panel = panel
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .py_1()
+                                .child(button(62 + i * 2, "−".into(), false, cx))
+                                .child(format!("{title} {v}"))
+                                .child(button(63 + i * 2, "+".into(), false, cx)),
+                        )
+                        .child(self.slider(9 + i, cx));
                 }
                 panel = panel.child(button(61, "重置局部调整".into(), false, cx));
                 for (i, title) in ["阴影", "中间调", "高光"].iter().enumerate() {
-                    panel = panel.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .py_1()
-                            .child(button(50 + i * 2, "−".into(), false, cx))
-                            .child(format!("{title} {:+}%", a.zones[i]))
-                            .child(button(51 + i * 2, "+".into(), false, cx)),
-                    );
+                    panel = panel
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .py_1()
+                                .child(button(50 + i * 2, "−".into(), false, cx))
+                                .child(format!("{title} {:+}%", a.zones[i]))
+                                .child(button(51 + i * 2, "+".into(), false, cx)),
+                        )
+                        .child(self.slider(6 + i, cx));
                 }
                 for (i, title) in [
                     "曝光 EV",
@@ -1678,20 +1768,22 @@ impl Render for Gallery {
                         }
                     }
                     let val = if i == 0 {
-                        format!("{:.1}", a.values[i] as f32 / 100.)
+                        format!("{:.2}", a.values[i] as f32 / 100.)
                     } else {
                         format!("{}%", a.values[i])
                     };
-                    panel = panel.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .py_1()
-                            .child(button(20 + i * 2, "−".into(), false, cx))
-                            .child(format!("{title} {val}"))
-                            .child(button(21 + i * 2, "+".into(), false, cx)),
-                    )
+                    panel = panel
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .py_1()
+                                .child(button(20 + i * 2, "−".into(), false, cx))
+                                .child(format!("{title} {val}"))
+                                .child(button(21 + i * 2, "+".into(), false, cx)),
+                        )
+                        .child(self.slider(i, cx))
                 }
                 panel = panel
                     .child(button(8, "肤色保护".into(), a.skin, cx))
@@ -1752,7 +1844,13 @@ impl Render for Gallery {
                             .py_2()
                             .text_sm()
                             .child(format!("{}   {}", o["t"].as_str().unwrap(), value))
-                            .child(row),
+                            .child(row)
+                            .when(
+                                o["step"].is_number()
+                                    && o["min"].is_number()
+                                    && o["max"].is_number(),
+                                |d| d.child(self.slider(100 + i, cx)),
+                            ),
                     );
                 }
                 right = right
@@ -1886,6 +1984,10 @@ impl Render for Gallery {
         }
         if p.is_some() && !movie {
             tools = tools
+                .child(self.btn(960_000_000, "撤销".into(), false, cx))
+                .child(self.btn(960_000_001, "重做".into(), false, cx))
+                .child(self.btn(960_000_015, "自动预览".into(), !self.studio.paused, cx));
+            tools = tools
                 .child(self.btn(940_000_003, "适应".into(), false, cx))
                 .child(self.btn(940_000_004, "A/B 分屏".into(), self.inspect.split, cx))
                 .child(
@@ -1902,6 +2004,15 @@ impl Render for Gallery {
                     ),
                 );
             if self.extra_tools {
+                tools = tools.child(self.btn(960_000_014, "保存虚拟副本".into(), false, cx));
+                for i in 0..self.timeline.count().min(12) {
+                    tools = tools.child(self.btn(
+                        960_000_002 + i,
+                        format!("副本 {}", i + 1),
+                        false,
+                        cx,
+                    ));
+                }
                 let profile = if self.inspect.managed.is_some() {
                     self.monitor_path
                         .rsplit(['/', '\\'])
@@ -2032,6 +2143,8 @@ impl Render for Gallery {
                     .mr_2()
                     .child("GalleryAI"),
             )
+            .child(self.btn(960_000_016, "图库栏".into(), !self.studio.left, cx))
+            .child(self.btn(960_000_017, "工具栏".into(), !self.studio.right, cx))
             .child(self.btn(0, "打开照片".into(), p.is_none(), cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx));
@@ -2078,6 +2191,9 @@ impl Render for Gallery {
                 cx,
             ),
         );
+        if self.studio.cancel.is_some() {
+            bar = bar.child(self.btn(960_000_018, "取消任务".into(), false, cx))
+        }
         if self.busy {
             bar = bar.child("处理中…")
         } else if movie || self.lib.grid {
@@ -2100,6 +2216,17 @@ impl Render for Gallery {
         }
         div()
             .track_focus(&self.focus)
+            .on_mouse_move(cx.listener(|s, ev: &MouseMoveEvent, _, cx| {
+                if s.studio.drag.is_some() {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        s.adjust_drag(ev.position, false, cx)
+                    } else {
+                        s.end_drag(cx)
+                    }
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_drag(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|s, _, _, cx| s.end_drag(cx)))
             .on_drop(cx.listener(|s, files: &ExternalPaths, window, cx| {
                 window.focus(&s.focus);
                 s.scan(files.paths().to_vec(), false, cx);
@@ -2110,6 +2237,15 @@ impl Render for Gallery {
                     return;
                 }
                 match event.keystroke.key.as_str() {
+                    "z" if event.keystroke.modifiers.control => s.recall(
+                        if event.keystroke.modifiers.shift {
+                            1
+                        } else {
+                            0
+                        },
+                        cx,
+                    ),
+                    "y" if event.keystroke.modifiers.control => s.recall(1, cx),
                     "escape" if s.lib.grid => s.lib.grid = false,
                     "left" => s.navigate(false, cx),
                     "right" => s.navigate(true, cx),
@@ -2132,14 +2268,20 @@ impl Render for Gallery {
             .child(
                 div()
                     .flex()
-                    .gap_3()
                     .min_h_0()
                     .flex_1()
-                    .child(left)
+                    .when(!self.studio.left, |d| {
+                        d.child(left).child(self.splitter(0, lw, cx))
+                    })
                     .when(self.lib.grid, |d| d.child(self.grid_ui(cx)))
                     .when(!self.lib.grid, |d| d.child(center))
-                    .when(!self.lib.grid && self.lib.ai, |d| d.child(self.ai_ui(cx)))
-                    .when(!self.lib.grid && !self.lib.ai && !movie, |d| d.child(right)),
+                    .when(!self.studio.right && !self.lib.grid && self.lib.ai, |d| {
+                        d.child(self.ai_ui(cx))
+                    })
+                    .when(
+                        !self.studio.right && !self.lib.grid && !self.lib.ai && !movie,
+                        |d| d.child(self.splitter(1, rw, cx)).child(right),
+                    ),
             )
             .child(
                 div()

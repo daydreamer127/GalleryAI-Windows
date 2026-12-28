@@ -162,7 +162,7 @@ impl Analysis {
         for ratio in 0..RATIOS.len() {
             let mut best = (-100., Crop::default(), 0);
             let mut seen = std::collections::HashSet::new();
-            for zoom in [0, 15, 35] {
+            for zoom in [0, 8, 15, 25, 35, 45] {
                 let mut c = Crop {
                     ratio,
                     zoom,
@@ -407,8 +407,23 @@ impl Analysis {
             total += m as f32;
             if d < 0. {
                 lost += m as f32
-            } else if d < 0.025 * cw.min(ch) as f32 && (cw < w || ch < h) {
-                lost += 0.25 * m as f32
+            } else if cw < w || ch < h {
+                // Penalize new cuts smoothly without penalizing an existing image edge.
+                let margin = 0.055 * cw.min(ch) as f32;
+                let mut free = margin;
+                if x > 0 {
+                    free = free.min(u)
+                }
+                if y > 0 {
+                    free = free.min(v)
+                }
+                if x + cw < w {
+                    free = free.min(cw as f32 - u)
+                }
+                if y + ch < h {
+                    free = free.min(ch as f32 - v)
+                }
+                lost += 0.4 * m as f32 * (1. - free / margin.max(0.01)).powi(2)
             }
         }
         let inside = inside / count.max(1) as f32;

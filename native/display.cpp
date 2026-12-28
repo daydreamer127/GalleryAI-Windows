@@ -26,23 +26,29 @@ void main(uint3 id:SV_DispatchThreadID){
   p=lin(p);
   p=enc(mul(float3x3(.8225929,.177534,0,.0331995,.9667835,0,.0170853,.0723957,.9103015),p));
  }else{
-  p=sat((p*gain-.5)*con+.5,saturation);
-  if(look==1)p=sat(.76*p+.24*mul(float3x3(.393,.769,.189,.349,.686,.168,.272,.534,.131),p),1.16)*1.04;
-  if(look==2){
+  float style=look;
+  if(style>=10){p=enc(lin(p)*gain);style-=10;}else p*=gain;
+  p=sat((p-.5)*con+.5,saturation);
+  if(style==1)p=sat(.76*p+.24*mul(float3x3(.393,.769,.189,.349,.686,.168,.272,.534,.131),p),1.16)*1.04;
+  if(style==2){
    float y=dot(p,float3(.213,.715,.072));
    p=(sat(y+.9781476*(p-y)+.2079117*float3(p.b-y,dot(p,float3(.143,.14,-.283)),y-p.r),.8)-.5)*1.1+.5;
   }
-  if(look==3)p=(dot(p,float3(.2126,.7152,.0722))-.5)*1.17+.5;
-  if(look==4)p=sat(((p-.5)*.85+.5)*1.09,.82);
-  if(look==5)p=sat((p-.5)*1.13+.5,1.27);
+  if(style==3)p=(dot(p,float3(.2126,.7152,.0722))-.5)*1.17+.5;
+  if(style==4)p=sat(((p-.5)*.85+.5)*1.09,.82);
+  if(style==5)p=sat((p-.5)*1.13+.5,1.27);
  }
  dest[i]=float4(saturate(p),1);
 })";
 extern "C" bool ga_compute(const unsigned short* in,unsigned short* out,unsigned count,const float* params){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(!device(&d,&c))return false;
-    ComPtr<ID3DBlob> code;
-    CHECK(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",0,0,&code,nullptr));
+    static const auto code=[](){
+        ComPtr<ID3DBlob> blob;
+        D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&blob,nullptr);
+        return blob;
+    }();
+    if(!code)return false;
     ComPtr<ID3D11ComputeShader> cs;
     CHECK(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&cs));
     const UINT tile=512*512;

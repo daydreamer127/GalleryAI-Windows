@@ -263,6 +263,7 @@ impl Gallery {
                                         {
                                             if m.len() == 6400 {
                                                 mask = m;
+                                                crate::local::refine(&mut mask, &proxy);
                                             }
                                         }
                                     }

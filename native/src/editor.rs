@@ -116,8 +116,44 @@ impl Edit {
         crop: Crop,
         preview: bool,
     ) -> Result<DynamicImage> {
-        let im = self.decode_input(path)?;
-        self.grade(im, dcp, crop, preview)
+        // Cache only a bounded display proxy. Export and auto metering keep full input.
+        if preview && !self.auto && SIZES[self.size] <= 4096 {
+            type Key = (PathBuf, u64, std::time::SystemTime, bool, bool, usize);
+            static CACHE: std::sync::Mutex<Option<(Key, DynamicImage)>> =
+                std::sync::Mutex::new(None);
+            let m = path.metadata()?;
+            let key = (
+                path.to_owned(),
+                m.len(),
+                m.modified()?,
+                self.auto_wb,
+                self.p3,
+                self.size,
+            );
+            let cached = CACHE
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(k, _)| k == &key)
+                .map(|(_, im)| im.clone());
+            let im = if let Some(im) = cached {
+                im
+            } else {
+                let mut im = self.decode_input(path)?;
+                crate::job::check()?;
+                let n = SIZES[self.size];
+                if im.width().max(im.height()) > n {
+                    im = im.thumbnail(n, n);
+                }
+                if im.as_bytes().len() <= 100_663_296 {
+                    *CACHE.lock().unwrap() = Some((key, im.clone()));
+                }
+                im
+            };
+            crate::job::check()?;
+            return self.grade(im, dcp, crop, true);
+        }
+        self.grade(self.decode_input(path)?, dcp, crop, preview)
     }
 
     pub fn decode_input(&self, path: &Path) -> Result<DynamicImage> {
@@ -221,7 +257,16 @@ impl Edit {
         if preview && im.width().max(im.height()) > n {
             im = im.thumbnail(n, n)
         }
-        let mut pixels = crop.apply(im).into_rgb16();
+        let mut frame = if crop == Crop::default() {
+            im
+        } else {
+            crop.apply(im)
+        };
+        let floating = matches!(frame, DynamicImage::ImageRgb32F(_));
+        if !floating {
+            frame = DynamicImage::ImageRgb16(frame.into_rgb16());
+        }
+        crate::job::check()?;
         let profile = dcp.map(|p| Profile::read(p, weight)).transpose()?;
         let lut = self.cube.as_deref().map(Grid::cube).transpose()?;
         let gain = ev.exp2();
@@ -235,11 +280,33 @@ impl Edit {
                     .subject_model
                     .as_deref()
                     .ok_or("请先在智能索引中导入 U²-Net 主体模型")?;
-                let proxy = DynamicImage::ImageRgb16(image::imageops::thumbnail(&pixels, 320, 320))
-                    .into_rgb8();
-                let result = crate::intelligence::model(path, "subject", &proxy)?;
-                mask = base64::engine::general_purpose::STANDARD
-                    .decode(result.split_whitespace().nth(2).ok_or("未检测到主体")?)?;
+                let proxy = frame.thumbnail_exact(320, 320).into_rgb8();
+                type MaskKey = (PathBuf, std::time::SystemTime, Vec<u8>);
+                static LAST: std::sync::Mutex<Option<(MaskKey, Vec<u8>)>> =
+                    std::sync::Mutex::new(None);
+                let key = (
+                    path.to_owned(),
+                    path.metadata()?.modified()?,
+                    proxy.as_raw().clone(),
+                );
+                let cached = LAST
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .filter(|(k, _)| k == &key)
+                    .map(|(_, m)| m.clone());
+                mask = if let Some(m) = cached {
+                    m
+                } else {
+                    let result = crate::intelligence::model(path, "subject", &proxy)?;
+                    let mut m = base64::engine::general_purpose::STANDARD
+                        .decode(result.split_whitespace().nth(2).ok_or("未检测到主体")?)?;
+                    if m.len() == 6400 {
+                        crate::local::refine(&mut m, &proxy);
+                        *LAST.lock().unwrap() = Some((key, m.clone()));
+                    }
+                    m
+                };
             }
             if mask.len() != 6400 {
                 return Err("主体蒙版无效".into());
@@ -247,19 +314,31 @@ impl Edit {
         }
         let graded = self.grade.active();
         if !graded
-            && (!self.linear_ev || gain == 1.)
+            && !floating
             && !active
             && self.zones == [0; 3]
             && profile.is_none()
             && lut.is_none()
             && blend == 1.
-            && accelerate(&mut pixels, [gain, contrast, saturation, look as f32])
+            && accelerate(
+                frame.as_mut_rgb16().unwrap(),
+                [
+                    gain,
+                    contrast,
+                    saturation,
+                    look as f32
+                        + if self.linear_ev && gain != 1. {
+                            10.
+                        } else {
+                            0.
+                        },
+                ],
+            )
         {
-            return Ok(DynamicImage::ImageRgb16(pixels));
+            return Ok(frame);
         }
-        let (w, h) = pixels.dimensions();
-        for (x, y, px) in pixels.enumerate_pixels_mut() {
-            let mut input = px.0.map(|x| x as f32 / 65535.);
+        let (w, h) = (frame.width(), frame.height());
+        let apply = |x: u32, y: u32, mut input: [f32; 3]| {
             if active {
                 let weight = crate::local::weight(
                     self.region,
@@ -309,10 +388,61 @@ impl Edit {
             if graded {
                 q = self.grade.apply(q)
             }
-            px.0 = q.map(|x| (x * 65535.).round() as u16)
+            q
+        };
+        if let Some(buf) = frame.as_mut_rgb32f() {
+            tiles(buf.as_mut(), w, |x, y, p| apply(x, y, p))?;
+        } else {
+            tiles(frame.as_mut_rgb16().unwrap().as_mut(), w, |x, y, p| {
+                apply(x, y, p.map(|v| v as f32 / 65535.)).map(|v| (v * 65535.).round() as u16)
+            })?;
         }
-        Ok(DynamicImage::ImageRgb16(pixels))
+        Ok(frame)
     }
+}
+// Workers own disjoint RGB rows. Bound concurrency and check cancellation per tile.
+fn tiles<T: Copy + Send>(
+    buf: &mut [T],
+    width: u32,
+    apply: impl Fn(u32, u32, [T; 3]) -> [T; 3] + Sync,
+) -> Result<()> {
+    if buf.is_empty() {
+        return Ok(());
+    }
+    let stride = width as usize * 3;
+    let rows = buf.len() / stride;
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8)
+        .min(buf.len().div_ceil(786432));
+    let span = rows.div_ceil(workers) * stride;
+    let cancel = crate::job::token();
+    let process = |start: usize, part: &mut [T]| {
+        for (r, row) in part.chunks_mut(stride).enumerate() {
+            if cancel
+                .as_ref()
+                .is_some_and(|v| v.load(std::sync::atomic::Ordering::Relaxed))
+            {
+                return;
+            }
+            for (x, p) in row.chunks_exact_mut(3).enumerate() {
+                let q = apply(x as u32, (start + r) as u32, [p[0], p[1], p[2]]);
+                p.copy_from_slice(&q);
+            }
+        }
+    };
+    if workers == 1 {
+        process(0, buf)
+    } else {
+        std::thread::scope(|scope| {
+            for (i, part) in buf.chunks_mut(span).enumerate() {
+                let process = &process;
+                scope.spawn(move || process(i * (span / stride), part));
+            }
+        });
+    }
+    crate::job::check()?;
+    Ok(())
 }
 fn output_pixels(
     photo: DynamicImage,
@@ -869,5 +999,30 @@ fn grade_preview_film_and_export() -> Result<()> {
             .0,
         [32768; 3]
     );
+    Ok(())
+}
+
+#[test]
+fn parallel_tiles_preserve_coordinates() -> Result<()> {
+    let mut a = vec![0u16; 3 * 1031 * 529];
+    tiles(&mut a, 1031, |x, y, _| [x as u16, y as u16, 42])?;
+    for (i, q) in a.chunks_exact(3).enumerate() {
+        assert_eq!(q, [(i % 1031) as u16, (i / 1031) as u16, 42]);
+    }
+    Ok(())
+}
+#[test]
+fn float_grading_retains_sub_u16_differences() -> Result<()> {
+    let mut e = Edit::default();
+    e.values[0] = 100;
+    let src = image::Rgb32FImage::from_pixel(4, 4, image::Rgb([0.211111, 0.211112, 0.211113]));
+    let dst = e.grade(
+        DynamicImage::ImageRgb32F(src),
+        None,
+        Default::default(),
+        false,
+    )?;
+    let q = dst.as_rgb32f().unwrap()[(0, 0)];
+    assert!(q[0] < q[1] && q[1] < q[2]);
     Ok(())
 }

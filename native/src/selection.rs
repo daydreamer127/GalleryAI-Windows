@@ -129,3 +129,52 @@ fn chinese_photo_queries() {
     assert!(matches("raw_001 北京", "raw_001.nef 北京", 0, false));
     assert!(!matches("照片", "abc", 0, false));
 }
+
+// Luminance differences plus mean colour distinguish flat scenes with identical hashes.
+#[derive(Clone, Copy)]
+pub struct Signature(u64, [u8; 3]);
+pub fn signature(image: &image::RgbImage) -> Signature {
+    let tiny = image::imageops::thumbnail(image, 9, 8);
+    let gray = image::imageops::grayscale(&tiny);
+    let mut hash = 0u64;
+    let mut sum = [0u32; 3];
+    for y in 0..8 {
+        for x in 0..8 {
+            hash = (hash << 1) | u64::from(gray[(x, y)][0] > gray[(x + 1, y)][0]);
+            for c in 0..3 {
+                sum[c] += tiny[(x, y)][c] as u32;
+            }
+        }
+    }
+    Signature(hash, sum.map(|v| (v / 64) as u8))
+}
+// Compare a bounded neighbourhood in source order, never modify files or ratings.
+pub fn shortlist(mut rows: Vec<(usize, u8, Signature)>) -> Vec<usize> {
+    rows.sort_by_key(|r| r.0);
+    let mut groups: Vec<(usize, u8, Signature)> = vec![];
+    for (i, score, s) in rows {
+        if let Some(row) = groups.iter_mut().rev().take(16).find(|(_, _, g)| {
+            (g.0 ^ s.0).count_ones() <= 6 && (0..3).all(|c| g.1[c].abs_diff(s.1[c]) <= 18)
+        }) {
+            if score > row.1 {
+                row.0 = i;
+                row.1 = score;
+            }
+        } else {
+            groups.push((i, score, s))
+        }
+    }
+    groups.into_iter().map(|r| r.0).collect()
+}
+#[test]
+fn shortlist_prefers_best_without_merging_different_colors() {
+    let a = Signature(15, [120, 120, 120]);
+    assert_eq!(
+        shortlist(vec![
+            (3, 70, a),
+            (1, 40, a),
+            (4, 95, Signature(15, [255, 0, 0]))
+        ]),
+        vec![3, 4]
+    );
+}
