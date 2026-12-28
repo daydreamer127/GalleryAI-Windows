@@ -1,0 +1,2 @@
+ca6452e69126f800ad41769fc02febaf6a92c21d33e6c0c99ede4d8f4e72d5bb  GalleryAI-Windows-1.1.0-GPUI-JTL-X2D.zip
+2e95a7ea4d8825e497f5402dbbb4eab9e025d7fd642dcebaba976f5d7eda2017  GalleryAI-Windows-1.1.0-Source.zip

@@ -1,0 +1,26 @@
+name: GalleryAI Windows 1.1.0 on Node 24
+on:
+  push:
+    branches: [release-node24-1100]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: 1c29b7d43b773f4977b44dafbe7172cd8585410c
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node release.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
