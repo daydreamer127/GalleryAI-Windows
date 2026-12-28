@@ -40,15 +40,19 @@ void main(uint3 id:SV_DispatchThreadID){
  }
  dest[i]=float4(saturate(p),1);
 })";
+// Immutable bytecode shared by all devices for the lifetime of the process.
+// Use Win32 synchronization, including when built without a C++ runtime.
+static INIT_ONCE shader_once=INIT_ONCE_STATIC_INIT;
+static ID3DBlob* shader_code=nullptr;
+static BOOL CALLBACK compile_compute(PINIT_ONCE, PVOID, PVOID*){
+    return SUCCEEDED(D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,
+        "main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&shader_code,nullptr));
+}
 extern "C" bool ga_compute(const unsigned short* in,unsigned short* out,unsigned count,const float* params){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
     if(!device(&d,&c))return false;
-    static const auto code=[](){
-        ComPtr<ID3DBlob> blob;
-        D3DCompile(shader,sizeof(shader)-1,nullptr,nullptr,nullptr,"main","cs_5_0",D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&blob,nullptr);
-        return blob;
-    }();
-    if(!code)return false;
+    if(!InitOnceExecuteOnce(&shader_once,compile_compute,nullptr,nullptr))return false;
+    auto code=shader_code;
     ComPtr<ID3D11ComputeShader> cs;
     CHECK(d->CreateComputeShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&cs));
     const UINT tile=512*512;
