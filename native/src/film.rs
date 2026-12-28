@@ -443,7 +443,15 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
     let mut display = None;
     let mut make = || -> Result<_, Box<dyn std::error::Error>> {
         if path.to_string_lossy().ends_with(".galleryproof.jpg") {
-            return crate::hdr::preview_proof(path);
+            let (proof, wide) = crate::hdr::preview_proof(path, limit)?;
+            if managed {
+                display = monitor(&proof, crate::color::icc(wide));
+            }
+            return Ok(if wide {
+                crate::crop::to_srgb(image::DynamicImage::ImageRgba8(proof)).into_rgba8()
+            } else {
+                proof
+            });
         }
         if matches!(ext(path).as_str(), "heic" | "heif" | "avif") {
             let photo = crate::crop::oriented(path)?;
@@ -493,7 +501,7 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
         static GAMMA: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
         let lut = GAMMA.get_or_init(|| {
             (0..65536)
-                .map(|i| (255. * (i as f32 / 65535.).powf(1. / 2.2)) as u8)
+                .map(|i| (255. * crate::color::encode(i as f32 / 65535.)) as u8)
                 .collect()
         });
         Ok(image::RgbaImage::from_fn(dw, dh, |x, y| {

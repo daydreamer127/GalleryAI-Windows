@@ -165,3 +165,47 @@ extern "C" bool ga_hdr(const unsigned short* data, UINT w,UINT h){
     if(!hwnd)return false;
     bool ok=present(hwnd,data,w,h);DestroyWindow(hwnd);return ok;
 }
+
+// Windows Advanced Color reports reference white in thousandths of 80 nits.
+// Query the actual output containing GalleryAI, including secondary adapters.
+extern "C" void ga_luminance(float* white,float* peak){
+    const auto mon=monitor();
+    UINT32 np=0,nm=0;
+    if(GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&np,&nm)==ERROR_SUCCESS &&
+       np>0 && np<=256 && nm>0 && nm<=1024){
+        auto paths=(DISPLAYCONFIG_PATH_INFO*)HeapAlloc(GetProcessHeap(),0,np*sizeof(DISPLAYCONFIG_PATH_INFO));
+        auto modes=(DISPLAYCONFIG_MODE_INFO*)HeapAlloc(GetProcessHeap(),0,nm*sizeof(DISPLAYCONFIG_MODE_INFO));
+        if(paths && modes && QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&np,paths,&nm,modes,nullptr)==ERROR_SUCCESS){
+            for(UINT i=0;i<np;++i){
+                const auto& p=paths[i];
+                DISPLAYCONFIG_SOURCE_DEVICE_NAME name={};
+                name.header={DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,sizeof(name),p.sourceInfo.adapterId,p.sourceInfo.id};
+                if(DisplayConfigGetDeviceInfo(&name.header)!=ERROR_SUCCESS ||
+                   lstrcmpiW(name.viewGdiDeviceName,mon.szDevice)!=0)continue;
+                DISPLAYCONFIG_SDR_WHITE_LEVEL level={};
+                level.header={DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL,sizeof(level),p.targetInfo.adapterId,p.targetInfo.id};
+                if(DisplayConfigGetDeviceInfo(&level.header)==ERROR_SUCCESS && level.SDRWhiteLevel>=1000 && level.SDRWhiteLevel<=12500)
+                    *white=level.SDRWhiteLevel*0.08f;
+                break;
+            }
+        }
+        if(paths)HeapFree(GetProcessHeap(),0,paths);
+        if(modes)HeapFree(GetProcessHeap(),0,modes);
+    }
+    ComPtr<IDXGIFactory1> factory;
+    if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))return;
+    for(UINT i=0;;++i){
+        ComPtr<IDXGIAdapter1> adapter;
+        if(FAILED(factory->EnumAdapters1(i,&adapter)))break;
+        for(UINT j=0;;++j){
+            ComPtr<IDXGIOutput> out;ComPtr<IDXGIOutput6> out6;
+            if(FAILED(adapter->EnumOutputs(j,&out)))break;
+            DXGI_OUTPUT_DESC1 desc={};
+            if(SUCCEEDED(out.As(&out6)) && SUCCEEDED(out6->GetDesc1(&desc)) &&
+               lstrcmpiW(desc.DeviceName,mon.szDevice)==0){
+                if(desc.MaxLuminance>=80.f && desc.MaxLuminance<=10000.f)*peak=desc.MaxLuminance;
+                return;
+            }
+        }
+    }
+}

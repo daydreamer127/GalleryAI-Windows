@@ -1,14 +1,14 @@
-# GalleryAI Windows v1.5.0
+# GalleryAI Windows v1.1.0
 
-本地增量版的安装方式、模型接口和限制见 [v1.5.0 更新说明](V1.5.md)。下方下载链接为所需的基础包。
+[本版更新与安装说明](RELEASE-1.1.0.md) · Windows x64 完整安装包，含 JTL、显影引擎和本地 AI 模型。
 
 **Windows x64 本地智能相册与 RAW 显影工具** · [Android GalleryAI](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方 Windows 移植版
 
 用一套原生 GPUI 界面整理照片、挑选构图、预览胶片风格，再用 RGB 曲线与八色 HSL 精调颜色。照片和显影配置从本地读取，完整包内置离线 AI 模型，无需安装 WebView2 或 Node.js。
 
-**[下载 v1.0.0 Windows x64 完整版（447 MiB）](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.0.0/GalleryAI-Windows-1.0.0-GPUI-JTL-X2D.zip)** · [最新发行版](https://github.com/daydreamer127/GalleryAI-Windows/releases/latest) · [SHA-256 校验](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.0.0/SHA256SUMS.txt)
+**[下载 v1.1.0 Windows x64 完整版](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.1.0/GalleryAI-Windows-1.1.0-GPUI-JTL-X2D.zip)** · [最新发行版](https://github.com/daydreamer127/GalleryAI-Windows/releases/latest) · [SHA-256 校验](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.1.0/SHA256SUMS.txt)
 
-> **源码导航**　`main` 已采用 GPUI 原生版源码。需要复现正式版时，请使用 [v1.0.0 标签](https://github.com/daydreamer127/GalleryAI-Windows/tree/v1.0.0)。直接运行请下载上方完整包，源码压缩包不含完整运行资源。
+> **源码导航**　`main` 已采用 GPUI 原生版源码。需要复现正式版时，请使用 [v1.1.0 标签](https://github.com/daydreamer127/GalleryAI-Windows/tree/v1.1.0)。直接运行请下载上方完整包，源码压缩包不含完整运行资源。
 
 ## 第一次使用
 
@@ -25,6 +25,7 @@
 | AI 构图 | 用 U²-Net Lite 检测主体，用 NIMA 评估候选构图，手动调整裁剪比例和位置 |
 | RAW 显影 | 基于 LibRaw 解码，非 JTL 胶片 RAW 统一使用安卓 AHD 路径，适用的 Bayer DNG 默认启用校正 |
 | 精细调色 | RGB 独立曲线、八色 HSL、主体与背景蒙版、胶片后调色、RGB 与亮度直方图 |
+| 智能 LUT | 导入 .cube 后按场景、肤色及色调结构推荐，支持自适应强度及本地偏好记录 |
 | 色彩与输出 | Display P3、按窗口所在显示器选择 ICC、TIFF 副本、部分风格的 Ultra HDR JPEG |
 
 **隐私**　分类、OCR、构图和普通搜索均在本地运行。云端评图可选，只有在配置服务并确认发送后，程序才会将当前预览 JPEG 发送到指定服务。要切回随包提供的模型，请在「智能索引」中选择「恢复内置模型」。
@@ -44,13 +45,17 @@
 
 ## 升级与兼容性
 
-- v1.0.0 忽略旧编辑记录中的 RAW 档位。重新显影可能改变亮度、色彩和边缘细节，需复现旧效果时请保留原程序与导出副本。特殊传感器的插值取决于 LibRaw 支持情况。
-- 哈苏、OPPO 和增强设为「范围」的徕卡 M9 支持 Ultra HDR。预览将高亮压缩到 SDR 范围，普通 JPEG 查看器显示 SDR 底图。v1.0.0 正式版的原生胶片 HDR 导出暂不叠加后调色。开发版支持情况见 [P1 体验版说明](P1.md)。
+- v1.1.0 忽略旧编辑记录中的 RAW 档位。重新显影可能改变亮度、色彩和边缘细节，需复现旧效果时请保留原程序与导出副本。特殊传感器的插值取决于 LibRaw 支持情况。
+- 哈苏、OPPO 和增强设为「范围」的徕卡 M9 支持 Ultra HDR。主面板使用 SDR 色调映射，支持 HDR 的屏幕可通过「更多工具 → Windows HDR」打开独立 scRGB 预览。支持胶片后调色及原生增益图保留。
 - 本版经过交叉编译和离线测试，Windows 实机的显卡、HDR、多显示器 ICC 及不同相机 RAW 兼容性仍待验证。[反馈问题](https://github.com/daydreamer127/GalleryAI-Windows/issues)时请附 Windows 版本、显卡、相机型号和复现步骤。
+
+## 构建
+
+在 Windows x64 准备 Rust MSVC 工具链、Visual Studio C++ 桌面工具、JDK 21、Kotlin、Python 和 MinGW-w64。设置 JAVA_HOME，准备第三方资源后从仓库根目录执行 `./build.ps1`。构建输出位于 out。JTL 和厂商素材需按各自许可准备。运行环境需保留 film/lut.jar、film/film.jar、film/classifier.jar 和 film/ort.jar。
 
 ## 开发与许可
 
-[原生版使用与构建指南](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.0.0/README.md#构建) · [下载 v1.0.0 源码包](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.0.0/GalleryAI-Windows-1.0.0-Source.zip) · [许可证](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.0.0/LICENSE) · [第三方声明](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.0.0/NOTICE.md)
+[原生版使用与构建指南](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.1.0/README.md#构建) · [下载 v1.1.0 源码包](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.1.0/GalleryAI-Windows-1.1.0-Source.zip) · [许可证](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.1.0/LICENSE) · [第三方声明](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.1.0/NOTICE.md)
 
 项目源码采用 GPL-3.0-or-later。独立 JTL 程序、模型和厂商资源按各自许可使用。自行构建时请按指南准备相应资源，分发前请核对第三方条款。
 

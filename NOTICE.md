@@ -1,4 +1,4 @@
-# GalleryAI Windows 1.5.0 · 版权、修改与再分发
+# GalleryAI Windows 1.1.0 · 版权、修改与再分发
 
 本项目是独立的非官方 Windows 移植版。Windows 移植代码与整合后的项目按 **GPL-3.0-or-later** 提供，详见 [LICENSE](LICENSE)。保留原始文件的版权与许可。各独立依赖、数据和工具仍受其自身条款约束。本项目不授予任何厂商品牌或商标权，亦不提供担保。
 

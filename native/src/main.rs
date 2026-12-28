@@ -879,7 +879,7 @@ impl Gallery {
                         s.proof = temp;
                         s.msg = if preview {
                             if hdr {
-                                "HDR 色调映射预览 · 5× 亮度范围"
+                                "HDR 增益图 · SDR 色调映射预览"
                             } else {
                                 "显影预览"
                             }

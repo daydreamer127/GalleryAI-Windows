@@ -14,7 +14,7 @@ fn main() {
             .flag_if_supported("-fno-exceptions")
             .file("display.cpp")
             .compile("gallery_display");
-        for name in ["d3d11", "d3dcompiler", "mscms", "gdi32", "user32"] {
+        for name in ["dxgi", "d3d11", "d3dcompiler", "mscms", "gdi32", "user32"] {
             println!("cargo:rustc-link-lib={name}");
         }
     }

@@ -9,7 +9,7 @@ try {
 } finally { Pop-Location }
 New-Item -ItemType Directory -Path out -Force | Out-Null
 Copy-Item native/target/x86_64-pc-windows-msvc/release/gallery-ai.exe out/GalleryAI.exe
-Copy-Item README.md,LICENSE,NOTICE.md out/
+Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.1.0.md out/
 Copy-Item licenses out/ -Recurse -Force
 $filmSources = (Get-ChildItem -Path film/src/*.kt).FullName
 kotlinc.bat -jvm-target 21 @filmSources -include-runtime -d film/film.jar

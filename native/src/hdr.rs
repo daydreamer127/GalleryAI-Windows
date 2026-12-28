@@ -27,24 +27,29 @@ pub fn encode_space(
     wide: bool,
 ) -> image::ImageResult<Vec<u8>> {
     use image::ImageEncoder;
+    let (gw, gh) = gain.dimensions();
+    let ok = |n: u32, m: u32| m > 0 && (m == n / 2 || m == n.div_ceil(2));
+    if !ok(base.width(), gw) || !ok(base.height(), gh) {
+        return Err(image::ImageError::IoError(std::io::Error::other(
+            "增益图尺寸不匹配",
+        )));
+    }
     if native != wide {
+        let linear: [f32; 256] = std::array::from_fn(|i| crate::color::linear(i as f32 / 255.));
+        let factors: [f32; 256] = std::array::from_fn(|i| 5f32.powf(i as f32 / 255.));
         // Convert both radiances before deriving the new per-channel gain.
         for (x, y, g) in gain.enumerate_pixels_mut() {
             let mut sum = [0f32; 3];
             let mut high = [0f32; 3];
-            let ratio = g.0.map(|v| 5f32.powf(v as f32 / 255.));
-            for j in y * 2..if y + 1 == base.height() / 2 {
+            let ratio = g.0.map(|v| factors[v as usize]);
+            for j in y * 2..if y + 1 == gh {
                 base.height()
             } else {
                 y * 2 + 2
             } {
-                for i in x * 2..if x + 1 == base.width() / 2 {
-                    base.width()
-                } else {
-                    x * 2 + 2
-                } {
+                for i in x * 2..if x + 1 == gw { base.width() } else { x * 2 + 2 } {
                     let p = base.get_pixel_mut(i, j);
-                    let v = p.0.map(|b| crate::color::linear(b as f32 / 255.));
+                    let v = p.0.map(|b| linear[b as usize]);
                     let low = crate::color::convert(v, native, wide);
                     let bright = crate::color::convert(
                         std::array::from_fn(|c| v[c] * ratio[c]),
@@ -103,32 +108,6 @@ fn combine(main: Vec<u8>, second: Vec<u8>) -> image::ImageResult<Vec<u8>> {
     out.extend(second);
     Ok(out)
 }
-// Compress the fivefold linear headroom into an SDR preview.
-pub fn proof(base: &mut RgbImage, gain: &RgbImage) {
-    for (x, y, p) in base.enumerate_pixels_mut() {
-        let g = gain.get_pixel(
-            (x / 2).min(gain.width() - 1),
-            (y / 2).min(gain.height() - 1),
-        );
-        for c in 0..3 {
-            let s = p[c] as f32 / 255.;
-            let linear = if s <= 0.04045 {
-                s / 12.92
-            } else {
-                ((s + 0.055) / 1.055).powf(2.4)
-            };
-            let v = linear * 5f32.powf(g[c] as f32 / 255.);
-            let mapped = v * (1. + v / 25.) / (1. + v);
-            let encoded = if mapped <= 0.0031308 {
-                12.92 * mapped
-            } else {
-                1.055 * mapped.powf(1. / 2.4) - 0.055
-            };
-            p[c] = (encoded * 255.).round() as u8;
-        }
-    }
-}
-
 const ISO: &[u8] = b"urn:iso:std:iso:ts:21496:-1\0";
 fn iso_segment(map: bool, max: f32) -> Vec<u8> {
     let mut payload = ISO.to_vec();
@@ -147,12 +126,15 @@ fn iso_segment(map: bool, max: f32) -> Vec<u8> {
 }
 #[derive(Clone, Copy)]
 struct Curve {
+    capacity_min: f32,
+    capacity_max: f32,
     min: f32,
     max: f32,
     gamma: f32,
     sdr: f32,
     hdr: f32,
 }
+#[cfg(test)]
 impl Curve {
     fn apply(self, base: f32, gain: u8) -> f32 {
         let t = (gain as f32 / 255.).powf(1. / self.gamma);
@@ -180,11 +162,15 @@ fn iso(bytes: &[u8]) -> Option<[Curve; 3]> {
         };
         (d != 0).then_some((if signed { n as i32 as f32 } else { n as f32 }) / d as f32)
     };
-    if read(false)? > read(false)? {
+    let capacity_min = read(false)?;
+    let capacity_max = read(false)?;
+    if capacity_min > capacity_max {
         return None;
     }
     let mut channel = || {
         Some(Curve {
+            capacity_min,
+            capacity_max,
             min: read(true)?,
             max: read(true)?,
             gamma: read(false)?,
@@ -218,12 +204,16 @@ fn adobe(xml: &str) -> Option<[Curve; 3]> {
         }
         Some([default; 3])
     };
+    let capacity_min = field("HDRCapacityMin", 0.)?[0];
+    let capacity_max = field("HDRCapacityMax", 1.)?[0];
     let min = field("GainMapMin", 0.)?;
     let max = field("GainMapMax", 1.)?;
     let gamma = field("Gamma", 1.)?;
     let sdr = field("OffsetSDR", 1. / 64.)?;
     let hdr = field("OffsetHDR", 1. / 64.)?;
     Some(std::array::from_fn(|i| Curve {
+        capacity_min,
+        capacity_max,
         min: min[i],
         max: max[i],
         gamma: gamma[i],
@@ -268,7 +258,9 @@ fn map_for(
         }
         if let Some(curves) = curves {
             if curves.iter().any(|c| {
-                !(0.0001..=100.).contains(&c.gamma)
+                !(0. ..=32.).contains(&c.capacity_min)
+                    || !(c.capacity_min..=32.).contains(&c.capacity_max)
+                    || !(0.0001..=100.).contains(&c.gamma)
                     || !(-32. ..=32.).contains(&c.min)
                     || !(c.min..=32.).contains(&c.max)
                     || !(0. ..=1.).contains(&c.sdr)
@@ -314,28 +306,30 @@ pub fn rebuild(
 ) -> crate::color::Result<Vec<u8>> {
     let (map, curves) = map_for(path, crop)?;
     use image::ImageDecoder;
-    let wide = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&main))?
-        .icc_profile()?
-        .as_deref()
-        == Some(crate::color::icc(true));
+    let wide = display_p3(
+        image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&main))?
+            .icc_profile()?
+            .as_deref(),
+    );
     let native = display_p3(crate::crop::decoder(path)?.icc_profile()?.as_deref());
     let base = image::load_from_memory(&main)?.into_rgb8();
     let (w, h) = (base.width().div_ceil(2), base.height().div_ceil(2));
     let map = image::imageops::resize(&map, w, h, image::imageops::FilterType::Triangle);
     let max = curves.iter().map(|v| v.max).fold(1f32, f32::max).min(16.);
+    let table = Reconstruction::new(curves, None);
     let gain = RgbImage::from_fn(w, h, |x, y| {
         let mut s = [0f32; 3];
         let mut t = [0f32; 3];
         for j in 2 * y..(2 * y + 2).min(base.height()) {
             for i in 2 * x..(2 * x + 2).min(base.width()) {
-                let low = base
-                    .get_pixel(i, j)
-                    .0
-                    .map(|v| crate::color::linear(v as f32 / 255.));
+                let low = base.get_pixel(i, j).0.map(|v| table.linear[v as usize]);
                 let src = crate::color::convert(low, wide, native);
                 let target = crate::color::convert(
                     std::array::from_fn(|c| {
-                        curves[c].apply(src[c].max(0.), map.get_pixel(x, y)[c])
+                        ((src[c].max(0.) + curves[c].sdr)
+                            * table.gain[c][map.get_pixel(x, y)[c] as usize]
+                            - curves[c].hdr)
+                            .max(0.)
                     }),
                     native,
                     wide,
@@ -364,57 +358,168 @@ fn iso_roundtrip() {
     assert!(iso(&[0; 6]).is_none());
 }
 
+// Gain-map decoding stays in the source primaries until the final display transform.
+struct Reconstruction {
+    linear: [f32; 256],
+    gain: [[f32; 256]; 3],
+    curves: [Curve; 3],
+}
+impl Reconstruction {
+    fn new(curves: [Curve; 3], headroom: Option<f32>) -> Self {
+        let gain = curves.map(|c| {
+            let weight = headroom.map_or(1., |ratio| {
+                let stops = ratio.max(1.).log2();
+                if c.capacity_max <= c.capacity_min {
+                    if stops > c.capacity_min { 1. } else { 0. }
+                } else {
+                    ((stops - c.capacity_min) / (c.capacity_max - c.capacity_min)).clamp(0., 1.)
+                }
+            });
+            std::array::from_fn(|i| {
+                let t = (i as f32 / 255.).powf(1. / c.gamma);
+                ((c.min + (c.max - c.min) * t) * weight).exp2()
+            })
+        });
+        Self {
+            linear: std::array::from_fn(|i| crate::color::linear(i as f32 / 255.)),
+            gain,
+            curves,
+        }
+    }
+    fn decode(&self, p: &[u8], g: &[u8]) -> [f32; 3] {
+        std::array::from_fn(|i| {
+            let c = self.curves[i];
+            ((self.linear[p[i] as usize] + c.sdr) * self.gain[i][g[i] as usize] - c.hdr).max(0.)
+        })
+    }
+}
+
+// Independent contiguous blocks preserve pixel order. Avoid spawning for thumbnails.
+fn render_blocks<T: Send>(
+    base: &RgbImage,
+    map: &RgbImage,
+    out: &mut [[T; 4]],
+    pixel: impl Fn(&[u8], &[u8]) -> [T; 4] + Sync,
+) {
+    assert_eq!(base.dimensions(), map.dimensions());
+    assert_eq!(out.len(), base.len() / 3);
+    let workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get().min(8))
+        .min(out.len().div_ceil(262144))
+        .max(1);
+    let block = out.len().div_ceil(workers).max(1);
+    let render = |i: usize, dst: &mut [[T; 4]]| {
+        let start = i * block * 3;
+        for ((d, p), g) in dst
+            .iter_mut()
+            .zip(base.as_raw()[start..].chunks_exact(3))
+            .zip(map.as_raw()[start..].chunks_exact(3))
+        {
+            *d = pixel(p, g);
+        }
+    };
+    if workers == 1 {
+        render(0, out);
+        return;
+    }
+    std::thread::scope(|scope| {
+        for (i, dst) in out.chunks_mut(block).enumerate() {
+            let f = &render;
+            scope.spawn(move || f(i, dst));
+        }
+    });
+}
+fn preview_planes(
+    path: &std::path::Path,
+    crop: crate::crop::Crop,
+    limit: u32,
+) -> crate::color::Result<(RgbImage, RgbImage, [Curve; 3], bool)> {
+    use image::ImageDecoder;
+    let mut dec = crate::crop::decoder(path)?;
+    let (w, h) = dec.dimensions();
+    if w as u64 * h as u64 > 110_000_000 {
+        return Err("HDR 图片超出像素限制".into());
+    }
+    let icc = dec.icc_profile()?;
+    let native = display_p3(icc.as_deref());
+    let orientation = dec.orientation()?;
+    let (map, curves) = map_for(path, crop)?;
+    let mut photo = image::DynamicImage::from_decoder(dec)?;
+    photo.apply_orientation(orientation);
+    let mut photo = crop.apply(photo);
+    let side = limit.clamp(1, 4096);
+    if photo.width().max(photo.height()) > side {
+        photo = photo.thumbnail(side, side)
+    }
+    if !native && icc.is_some() {
+        photo = crate::crop::manage(photo, icc.as_deref(), false)?
+    }
+    let base = photo.into_rgb8();
+    let map = if base.dimensions() == map.dimensions() {
+        map
+    } else {
+        image::imageops::resize(
+            &map,
+            base.width(),
+            base.height(),
+            image::imageops::FilterType::Triangle,
+        )
+    };
+    Ok((base, map, curves, native))
+}
+fn scrgb(rgb: [f32; 3], p3: bool, white: f32, peak: f32) -> [f32; 3] {
+    let values = crate::color::convert(rgb, p3, false);
+    // Retain negative scRGB components required for saturated P3 colours.
+    let scale = (white / 80.).min((peak / 80.) / rgb.into_iter().fold(1f32, f32::max));
+    values.map(|v| (v * scale).clamp(-125., 125.))
+}
 #[cfg(windows)]
 pub fn present(path: &std::path::Path, crop: crate::crop::Crop) -> crate::color::Result<()> {
     unsafe extern "C" {
         fn ga_hdr(pixels: *const u16, w: u32, h: u32) -> bool;
+        fn ga_luminance(white: *mut f32, peak: *mut f32);
     }
-    let (map, curves) = map_for(path, crop)?;
-    use image::ImageDecoder;
-    let mut dec = crate::crop::decoder(path)?;
-    let native = display_p3(dec.icc_profile()?.as_deref());
-    let orientation = dec.orientation()?;
-    let mut photo = image::DynamicImage::from_decoder(dec)?;
-    photo.apply_orientation(orientation);
-    let mut photo = crop.apply(photo);
-    if photo.width().max(photo.height()) > 4096 {
-        photo = photo.thumbnail(4096, 4096)
+    let (base, map, curves, native) = preview_planes(path, crop, 4096)?;
+    let (mut white, mut peak) = (203., 0.);
+    unsafe { ga_luminance(&mut white, &mut peak) }
+    if peak == 0. {
+        peak = white * 5.
     }
-    let base = photo.into_rgb8();
+    white = white.min(peak);
+    let table = Reconstruction::new(curves, Some(peak / white));
     let (w, h) = base.dimensions();
-    let map = image::imageops::resize(&map, w, h, image::imageops::FilterType::Triangle);
-    let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
-    for (p, g) in base.pixels().zip(map.pixels()) {
-        let radiance = std::array::from_fn(|c| {
-            curves[c].apply(crate::color::linear(p[c] as f32 / 255.), g[c])
-        });
-        for v in crate::color::convert(radiance, native, false) {
-            // scRGB 1.0 corresponds to 80 nit. SDR reference white is 203 nit.
-            pixels.push(half::f16::from_f32((v * 203. / 80.).min(125.)).to_bits())
-        }
-        pixels.push(half::f16::ONE.to_bits())
-    }
-    if !unsafe { ga_hdr(pixels.as_ptr(), w, h) } {
+    let mut pixels = vec![[0u16; 4]; base.len() / 3];
+    render_blocks(&base, &map, &mut pixels, |p, g| {
+        let [r, g, b] = scrgb(table.decode(p, g), native, white, peak)
+            .map(|v| half::f16::from_f32(v).to_bits());
+        [r, g, b, half::f16::ONE.to_bits()]
+    });
+    if !unsafe { ga_hdr(pixels.as_ptr().cast(), w, h) } {
         return Err("无法启动 scRGB 预览，请确认当前显示器已在 Windows 启用 HDR".into());
     }
     Ok(())
 }
-pub fn preview_proof(path: &std::path::Path) -> crate::color::Result<image::RgbaImage> {
-    use image::ImageDecoder;
-    let mut dec = crate::crop::decoder(path)?;
-    let native = display_p3(dec.icc_profile()?.as_deref());
-    let mut base = image::DynamicImage::from_decoder(dec)?.into_rgb8();
-    let (map, _) = map_for(path, Default::default())?;
-    proof(&mut base, &map);
-    let photo = image::DynamicImage::ImageRgb8(base);
-    Ok(if native {
-        crate::crop::to_srgb(photo)
-    } else {
-        photo
-    }
-    .into_rgba8())
+pub fn preview_proof(
+    path: &std::path::Path,
+    limit: u32,
+) -> crate::color::Result<(image::RgbaImage, bool)> {
+    let (base, map, curves, native) = preview_planes(path, Default::default(), limit)?;
+    let table = Reconstruction::new(curves, None);
+    let peak = curves.iter().map(|c| c.max).fold(0f32, f32::max).exp2();
+    let mut out = vec![[0u8; 4]; base.len() / 3];
+    render_blocks(&base, &map, &mut out, |p, g| {
+        let rgb = table.decode(p, g);
+        let high = rgb.into_iter().fold(0f32, f32::max);
+        // A shared scale keeps highlight hue stable across the three channels.
+        let scale = (1. + high / (peak * peak)) / (1. + high);
+        let [r, g, b] = rgb.map(|x| (crate::color::encode(x * scale) * 255.).round() as u8);
+        [r, g, b, 255]
+    });
+    Ok((
+        image::RgbaImage::from_raw(base.width(), base.height(), out.into_flattened()).unwrap(),
+        native,
+    ))
 }
-
 #[test]
 fn iso_only_rotated_source() -> crate::color::Result<()> {
     use image::ImageEncoder;
@@ -431,6 +536,9 @@ fn iso_only_rotated_source() -> crate::color::Result<()> {
     let map = RgbImage::from_fn(24, 12, |x, _| image::Rgb([if x < 12 { 0 } else { 255 }; 3]));
     second.extend_from_slice(&jpeg(&map)?[2..]);
     std::fs::write(&path, combine(main, second)?)?;
+    let (view, _) = preview_proof(&path, 24)?;
+    assert_eq!(view.dimensions(), (12, 24));
+    assert!(view.get_pixel(6, 21)[0] > view.get_pixel(6, 2)[0] + 30);
     let (rotated, curves) = map_for(&path, Default::default())?;
     assert_eq!(rotated.dimensions(), (12, 24));
     assert!(rotated.get_pixel(6, 2)[0] < 5 && rotated.get_pixel(6, 21)[0] > 250);
@@ -609,4 +717,53 @@ fn hdr_grade_preserves_gain_and_changes_base() -> crate::color::Result<()> {
     );
     assert!(after.windows(2).filter(|p| *p == [255, 216]).count() >= 2);
     Ok(())
+}
+#[test]
+fn gain_map_follows_monitor_capacity() {
+    let curves=adobe(r#"hdrgm:GainMapMax="3" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="3" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0""#).unwrap();
+    for (ratio, expect) in [(1., 1.), (2., 2.), (4., 4.), (16., 8.)] {
+        let table = Reconstruction::new(curves, Some(ratio));
+        let rgb = table.decode(&[255; 3], &[255; 3]);
+        assert!((rgb[0] - expect).abs() < 0.0001);
+    }
+}
+#[test]
+fn scrgb_preserves_p3_and_peak() {
+    let red = scrgb([1., 0., 0.], true, 160., 600.);
+    assert!(red[0] > 2. && red[1] < 0. && red[2] < 0.);
+    assert_eq!(scrgb([5., 2.5, 1.], false, 160., 400.), [5., 2.5, 1.]);
+}
+#[test]
+fn hdr_parallel_matches_reference() {
+    let curves = adobe(
+        r#"hdrgm:GainMapMax="2.5" hdrgm:Gamma="1.4" hdrgm:OffsetSDR="0.01" hdrgm:OffsetHDR="0.02""#,
+    )
+    .unwrap();
+    let table = Reconstruction::new(curves, None);
+    let base = RgbImage::from_fn(1025, 517, |x, y| {
+        image::Rgb([x as u8, y as u8, (x + y) as u8])
+    });
+    let mut out = vec![[0f32; 4]; base.len() / 3];
+    render_blocks(&base, &base, &mut out, |p, g| {
+        let [r, g, b] = table.decode(p, g);
+        [r, g, b, 1.]
+    });
+    for (p, q) in base.pixels().zip(out) {
+        for i in 0..3 {
+            assert!(
+                (q[i] - curves[i].apply(crate::color::linear(p[i] as f32 / 255.), p[i])).abs()
+                    < 0.00001
+            );
+        }
+    }
+}
+#[test]
+fn odd_hdr_dimensions() {
+    for (gw, gh) in [(8, 5), (9, 6)] {
+        let base = RgbImage::from_pixel(17, 11, image::Rgb([200, 150, 90]));
+        let gain = RgbImage::from_pixel(gw, gh, image::Rgb([110; 3]));
+        let bytes = encode_space(base, gain, true, false).unwrap();
+        assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 17);
+    }
+    assert!(encode_space(RgbImage::new(17, 11), RgbImage::new(10, 6), true, false).is_err());
 }
