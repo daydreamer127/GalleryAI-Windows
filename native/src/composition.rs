@@ -3,7 +3,7 @@ use image::RgbImage;
 pub fn face(small: &RgbImage) -> Option<(f32, f32)> {
     faces(small).first().map(|&(x, y, _)| (x, y))
 }
-fn faces(small: &RgbImage) -> Vec<(f32, f32, f32)> {
+pub fn faces(small: &RgbImage) -> Vec<(f32, f32, f32)> {
     const MODEL: &[u8] = include_bytes!("../../public/facefinder");
     let w = small.width() as i32;
     let h = small.height() as i32;

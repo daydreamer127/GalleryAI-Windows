@@ -7,7 +7,14 @@ pub struct Assist {
     pub open: bool,
     pub busy: bool,
     pub generation: u64,
-    pub suggestions: Vec<(PathBuf, i32)>,
+    pub rank: super::lut::Ranking,
+    epoch: u64,
+}
+impl Assist {
+    pub fn invalidate(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        self.rank = Default::default();
+    }
 }
 const PREF: &str = "lut-preferences.json";
 fn preferences() -> HashMap<PathBuf, u32> {
@@ -143,34 +150,42 @@ impl super::Gallery {
                 let generation = self.generation;
                 let files = self.cubes.clone();
                 let model = self.lib.models[0].clone();
+                let subject = self.lib.models[1].clone();
                 let skin = self.edit.skin;
+                self.assist.invalidate();
+                let epoch = self.assist.epoch;
                 self.assist.busy = true;
-                self.assist.suggestions.clear();
                 cx.spawn(async move |this, cx| {
-                    let (items, used) = cx
-                        .background_executor()
-                        .spawn(async move {
-                            recommend(
-                                intelligence::photo(&pic).thumbnail(160, 160).to_rgb8(),
-                                files,
-                                model,
-                                skin,
-                            )
-                        })
-                        .await;
+                    let result =
+                        cx.background_executor()
+                            .spawn(async move {
+                                let im = intelligence::photo(&pic).thumbnail(320, 320).to_rgb8();
+                                super::lut::rank(&im, &files, model.as_deref(), subject.as_deref())
+                                    .unwrap_or_else(|| {
+                                        let (items, _) = recommend(im, files, model, skin);
+                                        super::lut::Ranking {
+                                    rows: items
+                                        .into_iter()
+                                        .map(|(p, v)| (p, v, String::new()))
+                                        .collect(),
+                                    message: "推荐引擎不可用，已使用基础评分，请检查 film/lut.jar"
+                                        .into(),
+                                    scene: String::new(),
+                                }
+                                    })
+                            })
+                            .await;
                     let _ = this.update(cx, |s, cx| {
                         s.assist.busy = false;
-                        if s.generation == generation {
+                        if s.generation == generation && s.assist.epoch == epoch {
                             s.assist.generation = generation;
-                            s.assist.suggestions = items;
-                            s.msg = if s.assist.suggestions.is_empty() {
-                                "没有可读取的 LUT"
-                            } else if used {
-                                "NIMA 与色调联合推荐"
-                            } else {
-                                "色调推荐 · NIMA 不可用"
+                            s.msg = result.message.clone();
+                            if let Some(photo) = s.photos.get(s.index) {
+                                if super::lut::record(photo, &result, None).is_err() {
+                                    s.msg.push_str(" · 偏好保存失败")
+                                }
                             }
-                            .into();
+                            s.assist.rank = result;
                         }
                         cx.notify()
                     });
@@ -178,27 +193,36 @@ impl super::Gallery {
                 .detach();
             }
             970_000_002 => {
-                self.assist.suggestions.clear();
-                self.msg = if library::store(PREF, &serde_json::json!({})).is_ok() {
+                self.assist.invalidate();
+                let legacy = library::store(PREF, &serde_json::json!({}));
+                self.msg = if super::lut::clear().is_ok() && legacy.is_ok() {
                     "已清空 LUT 偏好"
                 } else {
                     "清空失败"
                 }
-                .into();
+                .into()
             }
             970_000_010..=970_000_012 => {
                 if self.generation != self.assist.generation {
                     return;
                 }
-                let Some((file, amount)) = self.assist.suggestions.get(id - 970_000_010).cloned()
+                let Some((file, amount, _)) = self.assist.rank.rows.get(id - 970_000_010).cloned()
                 else {
                     return;
                 };
-                if !self.cubes.contains(&file) {
+                if !self.cubes.contains(&file) || !file.is_file() {
+                    self.assist.invalidate();
+                    self.msg = "LUT 已移除，请重新推荐".into();
                     return;
                 }
                 self.edit.cube = Some(file.clone());
                 self.edit.values[5] = amount;
+                if let Some(photo) = self.photos.get(self.index) {
+                    if super::lut::record(photo, &self.assist.rank, Some((&file, amount))).is_err()
+                    {
+                        self.msg = "无法保存 LUT 反馈".into()
+                    }
+                }
                 let mut pref = preferences();
                 let n = pref.entry(file).or_default();
                 *n = n.saturating_add(1);

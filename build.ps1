@@ -31,6 +31,10 @@ python ai/runtime.py out/film/ort.jar
 if ($LASTEXITCODE) { throw "ONNX Runtime packaging failed" }
 kotlinc.bat -jvm-target 21 -cp out/film/ort.jar ai/Classifier.kt -d out/film/classifier.jar
 if ($LASTEXITCODE) { throw "AI classification build failed" }
+$lutSources = (Get-ChildItem -Path lut/*.kt).FullName
+kotlinc.bat -jvm-target 21 -cp out/film/ort.jar @lutSources -d out/film/lut.jar
+if ($LASTEXITCODE) { throw "LUT recommendation build failed" }
+Copy-Item lut/LICENSE out/film/LUT-LICENSE.txt
 Copy-Item public/mobilenet.onnx out/film/
 python ai/prepare_models.py out/film
 if ($LASTEXITCODE) { throw "Bundled AI model verification failed" }

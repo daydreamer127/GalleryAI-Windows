@@ -1,8 +1,10 @@
-# GalleryAI Windows 0.9.0 · 版权、修改与再分发
+# GalleryAI Windows 1.5.0 · 版权、修改与再分发
 
 本项目是独立的非官方 Windows 移植版。Windows 移植代码与整合后的项目按 **GPL-3.0-or-later** 提供，详见 [LICENSE](LICENSE)。保留原始文件的版权与许可。各独立依赖、数据和工具仍受其自身条款约束。本项目不授予任何厂商品牌或商标权，亦不提供担保。
 
 ## 代码来源
+
+- 智能 LUT 模块取自 [GalleryAI cc55bc5](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album/tree/cc55bc5/feature/composition)，Copyright (c) 2026 GalleryAI contributors，MIT，完整许可见 lut/LICENSE，随程序提供 film/LUT-LICENSE.txt。Windows 适配包括像素输入、模型推理、推荐反馈和 GPUI 界面。
 
 - [GalleryAI](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album/tree/cc55bc589a1fcf591c7a5167d058ede91eeb63c8)，Copyright (c) 2026 GalleryAI contributors。原项目 MIT 部分见 [MIT 全文](licenses/GalleryAI.txt)。移植内容包括 DCP、构图、标签、编辑与胶片显影。上游原始 [NOTICE](film/GalleryAI-NOTICE) 描述的是 Android 项目，其中的资产列表不代表本仓库包含相应资产。
 - [AnyCam](https://github.com/benbaobaoshigemi/AnyCam) 派生算法按 GPL-3.0-or-later 分发。涉及的引擎、校准与工具见上游 NOTICE 第五节和 [显影模块声明](film/NOTICE.md)。请保留源码及修改说明。

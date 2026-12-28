@@ -18,6 +18,7 @@ mod job;
 mod jtl;
 mod library;
 mod local;
+mod lut;
 mod metadata;
 mod reduce;
 mod search_input;
@@ -635,6 +636,7 @@ impl Gallery {
                     } else if kind >= 3 {
                         let path = list[0].clone();
                         if kind == 3 {
+                            s.assist.invalidate();
                             s.edit.cube = Some(path);
                             s.msg = format!(
                                 "已读取 {} 个 Cube，跳过 {} 个",
@@ -974,7 +976,7 @@ impl Gallery {
                             6 => s.pick(3, cx),
                             7 => {
                                 if let Some(file) = s.edit.cube.take() {
-                                    s.cubes.retain(|v| *v != file);
+                                    s.assist.invalidate();s.cubes.retain(|v| *v != file);
                                     s.store_library(false)
                                 }
                             }
@@ -1757,7 +1759,9 @@ impl Render for Gallery {
                     }
                     if i == 5 {
                         panel = panel.child(button(6, "导入 .cube".into(), false, cx));
-                        if !self.cubes.is_empty() {
+                        if self.cubes.is_empty() {
+                            panel = panel.child(section("智能推荐 LUT · 请先导入 .cube".into()));
+                        } else {
                             panel = panel.child(
                                 self.btn(
                                     970_000_001,
@@ -1772,8 +1776,11 @@ impl Render for Gallery {
                                 ),
                             );
                             if self.assist.generation == self.generation {
-                                for (i, (file, amount)) in
-                                    self.assist.suggestions.iter().enumerate()
+                                if !self.assist.rank.message.is_empty() {
+                                    panel = panel.child(section(self.assist.rank.message.clone()));
+                                }
+                                for (i, (file, amount, reason)) in
+                                    self.assist.rank.rows.iter().enumerate()
                                 {
                                     panel = panel.child(self.btn(
                                         970_000_010 + i,
@@ -1781,6 +1788,9 @@ impl Render for Gallery {
                                         false,
                                         cx,
                                     ));
+                                    if !reason.is_empty() {
+                                        panel = panel.child(section(reason.clone()));
+                                    }
                                 }
                             }
                             panel = panel.child(self.btn(

@@ -194,6 +194,21 @@ impl Gallery {
     pub fn end_drag(&mut self, cx: &mut Context<Self>) {
         if let Some((id, _)) = self.studio.drag.take() {
             if !(30..=31).contains(&id) {
+                if id == 5 && self.ordinary && self.generation == self.assist.generation {
+                    if let (Some(file), Some(photo)) =
+                        (self.edit.cube.as_deref(), self.photos.get(self.index))
+                    {
+                        if super::lut::record(
+                            photo,
+                            &self.assist.rank,
+                            Some((file, self.edit.values[5])),
+                        )
+                        .is_err()
+                        {
+                            self.msg = "无法保存 LUT 反馈".into()
+                        }
+                    }
+                }
                 self.remember();
                 self.schedule_preview(cx)
             }
