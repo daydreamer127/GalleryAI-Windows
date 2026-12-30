@@ -32,8 +32,21 @@ with ZipFile(sys.argv[1]) as z:
             raise ValueError(name)
     for name in ('mobilenet','nima','u2netp','gaic_mobilenetv2'):
         print(name,hashlib.sha256(read('film/'+name+'.onnx')).hexdigest())
-    for name in ['NOTICE.md','LICENSE','RELEASE-1.3.0.md','film/raw-source.zip','Install-AnyCam.ps1',
-                 'anycam-setup/install.ps1','media/python312.dll','licenses/ai/GAIC-MIT.txt']:
+    required = ['NOTICE.md','LICENSE','RELEASE-1.3.0.md','film/raw-source.zip',
+                'media/python312.dll','licenses/ai/GAIC-MIT.txt']
+    if prefix+'optics/runtime/python.exe' in names:
+        required += ['MIXED-LICENSES.md','optics/LICENSE','optics/NOTICE','optics/original.zip',
+                     'optics/upstream/anycam/cli.py','optics/filter.py','optics/runtime/python312._pth',
+                     'optics/runtime/packages/torch/lib/torch_cpu.dll','jtl-core/worker.py',
+                     'jtl-core/native-source.zip','jtl-core/unicorn-2.1.4.tar.gz']
+        for line in (repo/'jtl/upstream.sha256').read_text().splitlines():
+            digest, path = line.split('  ',1)
+            base = 'jtl-core/' if path.startswith('notices/') or path=='LICENSE.md' else 'jtl-core/core/'
+            if hashlib.sha256(read(base+path)).hexdigest()!=digest:
+                raise ValueError(path)
+    else:
+        required += ['Install-AnyCam.ps1','anycam-setup/install.ps1']
+    for name in required:
         read(name)
     exe = read('GuangyuPhoto.exe')
     if '1.3.0'.encode('utf-16le') not in exe:

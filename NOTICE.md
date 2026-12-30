@@ -40,7 +40,7 @@ media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pill
 - U²-Net Lite，Xuebin Qin 等，[U-2-Net](https://github.com/xuebinqin/U-2-Net)（Apache-2.0），使用 [rembg v0.0.0](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx) 发布的 u2netp.onnx。rembg 项目为 MIT 许可。
 - 项目许可原文见源码 ai/licenses 或发行包 licenses/ai。两个模型仅随完整包分发，源码包含转换和测试脚本。各项目许可独立于 JTL 的非商业许可。
 
-本地完整版通过独立 RGB16 过滤进程调用 [AnyCam 977548d](https://github.com/benbaobaoshigemi/AnyCam/tree/977548dbe01ffbbad94c540d56778c16dd466b87)。新版本适用其仓库 LICENSE 和 NOTICE 中的 GPLNC-1.0（2026-12-21 版）及第三方条款。安装脚本仅供本地使用，取得的完整上游目录保留这些文件。不得把该目录当作 GPL-3.0-or-later 源码发布。optics 目录适用 optics/LICENSE 与 optics/NOTICE。旧版 native/src/optics.rs 内嵌解释器代码适用原许可，现已移除。新编写的 Rust 管道客户端随桌面主程序提供。原 GPL 代码的权利人未另行授权前，不应发布混合许可的集成版本。
+本地完整版通过独立 RGB16 过滤进程调用 [AnyCam 977548d](https://github.com/benbaobaoshigemi/AnyCam/tree/977548dbe01ffbbad94c540d56778c16dd466b87)。新版本适用其仓库 LICENSE 和 NOTICE 中的 GPLNC-1.0（2026-12-21 版）及第三方条款。安装脚本仅供本地使用，取得的完整上游目录保留这些文件。不得把该目录当作 GPL-3.0-or-later 源码发布。optics 目录适用 optics/LICENSE 与 optics/NOTICE。旧版 native/src/optics.rs 内嵌解释器代码适用原许可，现已移除。新编写的 Rust 管道客户端随桌面主程序提供。各引擎独立分发、按各自条款授权。不得将 GPL 代码改授 GPLNC。
 
 ## v1.2.0 变更与资源
 
@@ -53,3 +53,5 @@ media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pill
 ## v1.3.0 更名与算法变更
 
 2026-12-30，Windows 维护者将项目更名为 Guangyu photo，重写构图评分、场景分析、LUT 画像与推荐反馈。历史来源与许可保留。此版另加入用户提供的 Fujifilm X100VI Adobe Standard 目标配置，随程序内嵌，源码不含配置文件。
+
+2026-12-30，集成版另附独立 AnyCam、JTL 运行环境，见 [混合许可说明](MIXED-LICENSES.md)。上文核心版说明仅适用于核心构建。

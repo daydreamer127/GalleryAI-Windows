@@ -12,16 +12,8 @@ Windows x64 便携版。解压到新目录，保留子目录结构，双击 `Gua
 
 ## 显影组件与使用范围
 
-**公开 ZIP 是桌面核心版。** 包内含 AI 模型、媒体运行库、独立 RAW 解码器、目标 DCP 和 AnyCam 本地安装工具。未预装 AnyCam 或 JTL 运行库。需要开箱即用的旧版 JTL 环境时，请保留原安装目录。v1.1.0 与 v1.2.0 的显影引擎不同，旧配方重新显影可能有色差。
+Windows x64 集成版自带 AnyCam 1.4.0 CPU、JTL 1.3.4 生动、M9 和 M10-R，包含独立 Python 环境与模型。解压至较短的新目录，如 D:\Guangyu。建议安装 Microsoft Visual C++ 2015–2022 x64 运行库。AnyCam 请选择自动或 CPU。非 JTL 胶片显影仍需源相机 DCP。ARRI、L-Log 专用 LUT 需自行准备。
 
-安装 AnyCam 时先阅读 `anycam-setup/LICENSE` 和 `NOTICE`。在已安装 Git、Python 3.12 及 Windows Python Launcher 的计算机上，用 PowerShell 在解压目录运行以下命令。首次安装需联网并预留数 GB 空间，完成后本地处理。
+[混合许可说明](MIXED-LICENSES.md)　桌面和 RAW 采用 GPL。AnyCam 使用 GPLNC，含 No Claude 限制。[Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica) 由姜尧耕开发，自有部分仅限非商业使用，保留界面署名与链接。第三方组件另有条款。旧版配方显色可能变化。
 
-~~~powershell
-.\Install-AnyCam.ps1 -Cpu
-~~~
-
-适配的 NVIDIA CUDA 环境可去掉 `-Cpu`。非 JTL 胶片显影仍需源相机 DCP。目标配置只校准模拟机身。ARRI、L-Log 等专用资源需自行准备。JTL 用户可按 [本地集成说明](https://github.com/daydreamer127/GalleryAI-Windows/blob/v1.2.0/jtl/README.md) 安装匹配版本，JTL 光谱模式不使用这些目标 DCP。
-
-## 验证范围
-
-交叉编译目标为 Windows x64 GNU。Windows 实机启动、显卡、HDR、多屏 ICC 和 X100VI 实拍显色仍待验证。
+实机 HDR、多屏 ICC 及各机型显色仍需校验。

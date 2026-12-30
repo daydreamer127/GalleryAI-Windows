@@ -4,7 +4,9 @@ Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI�
 
 [安装说明](RELEASE-1.3.0.md)
 
-**核心版含 GAIC、NIMA、U²-Net、MobileNet、独立 RAW 解码器和七份内嵌目标 DCP。AnyCam 需用随附脚本在本机安装，JTL 需按独立说明准备。** 从完整旧版升级请解压到新目录，保留原安装。
+[下载 Windows x64 集成版](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.3.0/GuangyuPhoto-1.3.0-Windows-x64.zip) · [混合许可](MIXED-LICENSES.md)
+
+随包提供 AnyCam 1.4.0 CPU、[Jiangtherapee-to-Leica 1.3.4](https://github.com/y-g-jiang/Jiangtherapee-To-Leica)（姜尧耕，仅限非商业使用）、七份内嵌目标 DCP、独立 RAW 解码器和本地 AI 模型。请解压到新目录。无需另装两套引擎。AnyCam 采用含 No Claude 条款的 GPLNC，桌面主程序保留 GPL。
 
 ## 快速开始
 
@@ -32,5 +34,5 @@ Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI�
 - `native/src` 为桌面程序，`native/data` 保存风格定义与分类标签。Node 24 下运行 `node native/controls.mjs`、`node tests-release.mjs`。无需安装 npm 依赖。
 - Windows x64 上使用 Visual Studio 开发者 PowerShell、Windows SDK、Rust MSVC、MinGW-w64、Python 3.12。安装 Python 构建依赖 `numpy h5py onnx`。运行 `./build.ps1 -CoreOnly`，可加 `-TargetZip D:\Profiles\dcp.zip` 内嵌 [匹配清单](tools/targets.json) 中的配置。缺少匹配文件时显式失败。不指定压缩包可构建无内嵌目标的版本。
 - [原始 GAIC 模型与验证](ai/GAIC.md) · [独立 RAW 解码器](raw/README.md) · [DCP](docs/camera-profiles.md) · [ARRI P3](ARRI-P3.md)
-- 本地完整构建使用 `./build.ps1`，详见 [AnyCam](optics/README.md) 和 [JTL](jtl/README.md)。本地构建目录含独立第三方组件，禁止直接当作公开核心包发布。
+- 集成版构建见 [打包说明](docs/integrated.md)。自用构建使用 `./build.ps1`，详见 [AnyCam](optics/README.md) 和 [JTL](jtl/README.md)。本地构建目录含独立第三方组件，禁止直接当作公开核心包发布。
 - [版权与依赖](NOTICE.md) · [桌面主程序 GPL-3.0-or-later](LICENSE) · [历史迁移记录](docs/history/MIGRATION.md)。各独立组件适用自身许可。AnyCam 的 GPLNC 名称指 No Claude 限制，JTL 的 PolyForm Noncommercial 另有非商业和署名要求。
