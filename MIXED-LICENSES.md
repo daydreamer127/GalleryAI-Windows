@@ -12,4 +12,4 @@
 
 Required Notice: Copyright (c) 2026 姜尧耕 / [Jiangtherapee-to-Leica](https://github.com/y-g-jiang/Jiangtherapee-To-Leica)
 
-桌面端通过独立子进程调用显影服务。移除 optics 或 jtl-core 后仍可使用桌面图库和普通编辑。不要将整包作为单一 GPL 或 GPLNC 项目重新授权。完整对应桌面源码和构建工具见 [v1.3.0 发布页](https://github.com/daydreamer127/GalleryAI-Windows/releases/tag/v1.3.0)。
+桌面端通过独立子进程调用显影服务。移除 optics 或 jtl-core 后仍可使用桌面图库和普通编辑。不要将整包作为单一 GPL 或 GPLNC 项目重新授权。完整对应桌面源码和构建工具见 [v1.3.0 发布页](https://github.com/daydreamer127/Guangyu-photo/releases/tag/v1.3.0)。

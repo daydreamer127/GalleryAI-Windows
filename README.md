@@ -1,10 +1,12 @@
 # Guangyu photo v1.3.0
 
-Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI，源自 [GalleryAI Android](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方移植。保留原有用户数据目录，运行桌面核心无需 WebView2、Node.js 或 JVM。
+Guangyu photo 是一款基于 Rust 和 GPUI 的 Windows x64 本地智能图库与 RAW 编辑器。它集成 AnyCam 和 JTL 显影，支持 AI 构图、智能 LUT、Display P3 和 HDR 导出。
+
+本项目是 [GalleryAI Android](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方移植。保留原有用户数据目录，运行桌面核心无需 WebView2、Node.js 或 JVM。
 
 [安装说明](RELEASE-1.3.0.md)
 
-[下载 Windows x64 集成版](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.3.0/GuangyuPhoto-1.3.0-Windows-x64.zip) · [混合许可](MIXED-LICENSES.md)
+[下载 Windows x64 集成版](https://github.com/daydreamer127/Guangyu-photo/releases/download/v1.3.0/GuangyuPhoto-1.3.0-Windows-x64.zip) · [混合许可](MIXED-LICENSES.md)
 
 随包提供 AnyCam 1.4.0 CPU、[Jiangtherapee-to-Leica 1.3.4](https://github.com/y-g-jiang/Jiangtherapee-To-Leica)（姜尧耕，仅限非商业使用）、七份内嵌目标 DCP、独立 RAW 解码器和本地 AI 模型。请解压到新目录。无需另装两套引擎。AnyCam 采用含 No Claude 条款的 GPLNC，桌面主程序保留 GPL。
 
@@ -30,6 +32,8 @@ Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI�
 
 
 ## 开发与构建
+
+[总架构与本地开发](docs/dev/ARCHITECTURE.md) · [显影引擎索引](docs/dev/ENGINES.md) · [JTL](docs/dev/JTL.md) · [GPUI 界面](docs/dev/UI.md)
 
 - `native/src` 为桌面程序，`native/data` 保存风格定义与分类标签。Node 24 下运行 `node native/controls.mjs`、`node tests-release.mjs`。无需安装 npm 依赖。
 - Windows x64 上使用 Visual Studio 开发者 PowerShell、Windows SDK、Rust MSVC、MinGW-w64、Python 3.12。安装 Python 构建依赖 `numpy h5py onnx`。运行 `./build.ps1 -CoreOnly`，可加 `-TargetZip D:\Profiles\dcp.zip` 内嵌 [匹配清单](tools/targets.json) 中的配置。缺少匹配文件时显式失败。不指定压缩包可构建无内嵌目标的版本。
