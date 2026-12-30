@@ -1,6 +1,6 @@
 # Guangyu photo 开发地图
 
-基线为 Windows v1.3.0，发行提交 `f113ef3`。开发包增加文档和本地源码入口。先读[显影路由](ENGINES.md)、[JTL](JTL.md)与[界面](UI.md)。本文中的路径以含 build.ps1 的目录为根。
+基线为 Windows v1.4.0。开发包增加文档和本地源码入口。先读[显影路由](ENGINES.md)、[JTL](JTL.md)与[界面](UI.md)。本文中的路径以含 build.ps1 的目录为根。
 
 ## 从一张照片追踪调用
 

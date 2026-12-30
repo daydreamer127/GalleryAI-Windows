@@ -4,7 +4,7 @@
 
 下载后，在 Guangyu photo 的「设置 → DCP 相机配置」中选择需要导入的文件。对于显影引擎按固定文件名查找的配置，按界面提示放入程序旁的 `film/data/dcp/` 或相应的目标配置目录。
 
-## v1.3.0 目标配置
+## v1.4.0 目标配置
 
 使用 `python tools/prepare_targets.py 路径/dcp.zip` 校验七个目标（含 Fujifilm X100VI Adobe Standard）。仅接受 targets.json 固定的名称与 SHA-256，读取 ZIP 成员后以内部引擎 ID 写入忽略跟踪的 native/targets。正式构建通过 `-TargetZip` 启用。编译时不扫描个人源相机目录。运行时优先手选目标，未手选时按引擎使用内嵌数据，以原始文件名临时提供给独立显影进程，任务结束后清理。
 

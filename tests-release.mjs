@@ -139,9 +139,15 @@ for (const [id, engine] of Object.entries(controls)) {
 }
 
 const pkg = JSON.parse(read("package.json"));
-assert.equal(pkg.version, "1.3.0");
-assert.match(read("native/Cargo.toml"), /^version = "1\.3\.0"$/m);
+assert.equal(pkg.version, "1.4.0");
+assert.match(read("native/Cargo.toml"), /^version = "1\.4\.0"$/m);
 assert.doesNotMatch(read("native/controls.mjs"), /\.vue|new Function|eval\(/);
+const assets = JSON.parse(read("optics/vendor.json"));
+const cubes = assets.flatMap(pack => Object.values(pack.files).map(([name]) => name));
+assert.equal(new Set(cubes).size, 92);
+assert.equal(cubes.length, 92);
+assert.ok(assets.every(pack => ["arri.canto.de", "leica-camera.com"].includes(new URL(pack.url).hostname) && pack.url.startsWith("https://")));
+assert.ok(read("native/src/main.rs").includes("optics::prepare_resources()"));
 const targets = JSON.parse(read("tools/targets.json"));
 assert.equal(Object.keys(targets).length, 7);
 for (const [id, [file, hash]] of Object.entries(targets)) {
@@ -160,7 +166,7 @@ if (existsSync(".git")) {
   assert.deepEqual(tracked.filter(name=>/^dcp\/|\.dcp$/i.test(name)), [], "Source tree must not ship camera files");
 }
 
-for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.3.0.md"]) {
+for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.4.0.md"]) {
   assert.ok(read(file).includes("GuangyuPhoto.exe"), file);
 }
 assert.match(read("native/gallery.rc"), /ProductName", "Guangyu photo/);

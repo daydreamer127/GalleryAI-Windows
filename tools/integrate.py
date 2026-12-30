@@ -47,7 +47,7 @@ def main():
     with zipfile.ZipFile(engine/'original.zip') as z:
         z.extractall(engine/'upstream')
     subprocess.run([sys.executable,'-B',engine/'calibration.py',engine/'upstream'],check=True)
-    (engine/'CHANGES.txt').write_text('Guangyu photo 1.3.0, 2026-12-30. Modified AnyCam '+CAM+
+    (engine/'CHANGES.txt').write_text('Guangyu photo 1.4.0. Modified AnyCam '+CAM+
         ' for target selection, proxy RGB, memory use and display conversion via calibration.py and pipeline.py. See LICENSE and NOTICE.\n')
     archive(a.jtl,JTL,app/'jtl-core/native-source.zip','assets/darkroom-src','assets/edge-src',
             'assets/raw-core-src','assets/rt-highlights-src','tools','SOURCE_BUILD.md','LICENSE.md','notices','assets/m10r/README.md')
