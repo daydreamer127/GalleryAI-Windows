@@ -98,8 +98,9 @@ pub fn predict(path: &Path, mode: &str, im: &image::RgbImage, boxes: &[[f32; 4]]
     } else {
         [1, 3, h, w]
     };
-    let tensor = Tensor::from_array((shape, data)).map_err(err)?;
+    // Tensor allocation also initializes ORT. Select the bundled DLL first.
     let handle = session(path)?;
+    let tensor = Tensor::from_array((shape, data)).map_err(err)?;
     let mut s = handle.lock().map_err(err)?;
     let results = if mode == "gaic" {
         if !(1..=512).contains(&boxes.len()) || boxes.iter().flatten().any(|x| !x.is_finite()) {

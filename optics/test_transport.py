@@ -12,9 +12,18 @@ child = None
 
 
 def close():
-    if child:
-        child.stdin.close()
-        child.wait(timeout=30)
+    global child
+    proc, child = child, None
+    if proc:
+        proc.stdin.close()
+        try:
+            proc.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            proc.stdout.close()
 
 
 atexit.register(close)

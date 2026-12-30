@@ -166,3 +166,8 @@ for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEAS
 assert.match(read("native/gallery.rc"), /ProductName", "Guangyu photo/);
 assert.doesNotMatch(read("licenses/Dependencies.txt"), /^(wry-|webview2-|node_modules\/)/m);
 assert.doesNotMatch(read("native/Cargo.lock"), /^name = "(wry|webview2-com)"$/m);
+
+// ORT resolves its DLL on the first tensor allocation, even before model.run.
+const inference = read("native/src/inference.rs").split("pub fn predict(")[1];
+assert.match(inference, /let handle = session\(path\)\?;[\s\S]*Tensor::from_array/);
+assert.ok(inference.indexOf("session(path)") < inference.indexOf("Tensor::from_array"));

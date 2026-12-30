@@ -58,6 +58,8 @@ with tempfile.TemporaryDirectory() as tmp:
             assert np.array_equal(invoke(req), sensor)
     finally:
         os.chdir(original)
+        # The Windows worker inherits tmp as cwd and pins it until exit.
+        test_transport.close()
 
 # Optional end-to-end CPU check with locally supplied Android assets and source DCP.
 if len(sys.argv) == 4:
