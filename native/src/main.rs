@@ -1208,6 +1208,7 @@ impl Gallery {
                         s.settings.validate(&s.modes[s.engine].0, s.look);
                     }
                     1_000_000_000 => s.pick(1, cx),
+                    1_000_000_001 => s.pick(0, cx),
                     1000.. => {
                         s.lib.grid=false;
                         if s.index == id - 1000 && s.preview.is_some() {
@@ -1958,14 +1959,25 @@ impl Render for Gallery {
                         || o["step"].is_number();
                     for (offset, caption) in ["−10", "−", "+", "+10"].iter().enumerate() {
                         if wide || offset == 1 || offset == 2 {
-                            row = row.child(self.btn(id + offset, caption.to_string(), false, cx))
+                            row = row.child(
+                                self.btn(id + offset, caption.to_string(), false, cx)
+                                    .flex_1().min_w_0().text_center().rounded_xl(),
+                            )
                         }
                     }
                     pane = pane.child(
                         div()
                             .py_2()
                             .text_sm()
-                            .child(format!("{}   {}", o["t"].as_str().unwrap(), value))
+                            .border_b_1().border_color(rgb(t.line))
+                            .child(
+                                div().flex().flex_wrap().items_center().justify_between()
+                                    .gap_1().pb_2()
+                                    .child(div().font_weight(FontWeight::SEMIBOLD)
+                                        .child(o["t"].as_str().unwrap().to_owned()))
+                                    .child(div().rounded_lg().bg(rgb(t.selected))
+                                        .px_2().py_1().child(value)),
+                            )
                             .child(row)
                             .when(
                                 o["step"].is_number()
@@ -2072,7 +2084,11 @@ impl Render for Gallery {
                             .text_color(rgb(t.muted))
                             .child("拖入照片或文件夹，开始选片和显影"),
                     )
-                    .child(self.btn(1_000_000_000, "选择文件夹".into(), true, cx)),
+                    .child(
+                        div().flex().flex_wrap().justify_center().gap_2()
+                            .child(self.btn(1_000_000_001, "打开照片".into(), true, cx).rounded_full().px_4())
+                            .child(self.btn(1_000_000_000, "选择文件夹".into(), false, cx).rounded_full().px_4()),
+                    ),
             )
         } else if self.decoding {
             stage = stage.child("正在生成预览…")
@@ -2080,11 +2096,16 @@ impl Render for Gallery {
             stage = stage.child("预览不可用")
         }
         let mut tools = t.matte().p_2().flex().flex_wrap().gap(px(7.)).items_center();
-        if p.is_some() {
-            tools = tools
-                .child(self.btn(940_000_000, "上一张".into(), false, cx))
-                .child(self.btn(940_000_001, "下一张".into(), false, cx));
+        let navigation = div().flex().gap_1().flex_shrink_0()
+            .child(self.btn(940_000_000, "上一张".into(), false, cx)
+                .px_1().flex_1().text_center())
+            .child(self.btn(940_000_001, "下一张".into(), false, cx)
+                .px_1().flex_1().text_center());
+        let mut navigation = p.map(|_| navigation);
+        if self.studio.left {
+            tools = tools.children(navigation.take());
         }
+        let rail_width = if self.studio.left { 210. } else { lw - 22. };
         if p.is_some() && !locked && !self.busy && !movie {
             tools = tools.child(
                 self.btn(
@@ -2155,7 +2176,7 @@ impl Render for Gallery {
                     "sRGB 回退"
                 };
                 tools = tools
-                    .child(self.btn(940_000_015, format!("刷新 ICC · {profile}"), false, cx))
+                    .child(self.btn(940_000_015, format!("刷新 ICC · {profile}"), false, cx).max_w(px(rail_width)))
                     .child(self.btn(940_000_002, "网格".into(), self.view.grid, cx))
                     .child(self.btn(940_000_007, "明暗警告".into(), self.inspect.mark, cx))
                     .child(self.btn(940_000_009, "Windows HDR".into(), false, cx));
@@ -2187,10 +2208,11 @@ impl Render for Gallery {
                 div()
                     .flex()
                     .flex_col()
-                    .child(div().text_xs().child(self.inspect.stats.clone()))
+                    .w(px(rail_width)).min_w_0()
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(self.inspect.stats.clone()))
                     .child(
                         img(chart.clone())
-                            .w(px(if compact { 145. } else { 180. }))
+                            .w(px(rail_width.min(230.)))
                             .h(px(if short { 42. } else { 60. })),
                     ),
             )
@@ -2202,17 +2224,17 @@ impl Render for Gallery {
                 format!("{} × {} · {}", dim.width.0, dim.height.0, "1:1"),
                 self.view.active(),
                 cx,
-            ))
+            ).max_w(px(rail_width)))
         }
         let mut viewer_tools = p.map(|_| {
             div().id("viewer-tools").overflow_y_scroll().flex_shrink_0()
-                .max_h(px(if self.studio.left { 138. } else if short { 176. } else { 264. }))
+                .max_h(px(if self.studio.left { 138. } else if short { 144. } else { 224. }))
                 .child(tools)
         });
         let mut left = div().flex().flex_col().gap_2().w(px(lw)).min_h_0()
             .flex_shrink_0().child(gallery);
         if !self.studio.left && !self.lib.grid {
-            left = left.children(viewer_tools.take());
+            left = left.children(navigation.take()).children(viewer_tools.take());
         }
         let center = div()
             .flex_1()
