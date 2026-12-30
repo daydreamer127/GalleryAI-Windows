@@ -1,6 +1,6 @@
 # ARRI 显示变换与 Display P3 导出
 
-本说明适用于 Windows 本地开发版。Classic 保留为默认值，旧配方不需要改动。选择 ARRI ALEXA LogC3，在「显示变换」切换模式。源 DCP 要与拍摄机身匹配，Standard 可以不选创意 Look。
+v1.3.0 更新全量包已包含所需 89 个 CUBE 文件。以下安装说明仅用于源码构建或恢复文件。Classic 保留为默认值，旧配方不需要改动。选择 ARRI ALEXA LogC3，在「显示变换」切换模式。源 DCP 要与拍摄机身匹配，Standard 可以不选创意 Look。
 
 | 模式 | 显示变换 | 怎样导出 |
 |---|---|---|
@@ -10,7 +10,20 @@
 
 HDR 文件是带增益图的 Ultra HDR JPEG。普通查看器显示 SDR 底图。查看高光需要支持增益图的查看器或应用的 Windows HDR 预览，以及开启 HDR 的显示器。不会把原始 PQ 数值标成普通 Display P3 照片。P3 模式禁用复用原片增益图，防止混用不同的影调。
 
-## 安装官方显示 LUT
+## 资源目录与开发构建
+
+主程序旁的 film/data/film/arri/LookLibrary 放置 87 个 LogC3 Log-to-Log CUBE。LUTs 放置 Classic 33³ 与 P3-D65 PQ 65³ 文件。每项先检查本地，再检查 ANYCAM_ARRI_DIR，同目录优先官方 CUBE，再兼容旧版二进制。四位编号允许空格、连字符或下划线分隔，同一编号重复时会提示清理。更换资源后请重启程序。
+
+从 [ARRI Look Files](https://www.arri.com/en/learn/image-science/arri-look-files) 选择 LogC3 **log-to-log**，避免使用已转换到 Rec.709 的创意 LUT。准备官方 ZIP 与 LogC3 LUT Package v1.2.1 后执行以下命令。
+
+~~~powershell
+python tools/stage_arri.py out D:\ARRI\Looks.zip D:\ARRI\Display.zip
+.\out\optics\runtime\python.exe -I -B -X utf8 out/optics/test_arri_library.py out/film/data D:\Profiles\source.dcp
+~~~
+
+源码只提供文件名、SHA-256 和脚本。更新资源版本时需重新审核清单，保留权利人信息。
+
+## 单独安装官方显示 LUT
 
 从 [ARRI LUT Generator](https://www.arri.com/en/learn-help/learn-help-camera-system/tools/lut-generator) 获取 LogC3 LUT Package v1.2.1。遵守官方使用条款。源码包不含厂商 LUT。可在仓库根目录选择以下一条命令。
 

@@ -1,8 +1,10 @@
 # Guangyu photo v1.3.0
 
-Guangyu photo 是一款基于 Rust 和 GPUI 的 Windows x64 本地智能图库与 RAW 编辑器。它集成 AnyCam 和 JTL 显影，支持 AI 构图、智能 LUT、Display P3 和 HDR 导出。
+**Guangyu photo 是独立开发的 Windows 版 AnyCam 桌面项目。** 它以 AnyCam 为主要显影引擎，用 Rust 和 GPUI 实现本地图库、参数编辑、预览与导出，并提供独立的 JTL 显影通道。项目由社区维护，与 AnyCam 官方发行版分开发布。
 
-本项目是 [GalleryAI Android](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方移植。保留原有用户数据目录，运行桌面核心无需 WebView2、Node.js 或 JVM。
+当前桌面架构直接调用 AnyCam，不依赖 GalleryAI 应用、Android 框架、APK、JVM 或 WebView2。早期移植和复用代码的出处、许可与署名见 [NOTICE.md](NOTICE.md)。沿用旧版数据目录，以保留收藏与配方。
+
+**v1.3.0 全量更新**　已修复 ARRI LogC3 风格无法显影的问题。Windows 全量包包含 87 个 Log-to-Log Look 和两份显示 LUT。Standard 可直接使用显示变换。请完整解压到新目录，避免混用旧版 optics。源码仓库不附带这些 LUT 或目标 DCP。
 
 [安装说明](RELEASE-1.3.0.md)
 

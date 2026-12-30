@@ -22,7 +22,7 @@ Check-Exit
 py -3.12 -m pip install --target "$rt/packages" --only-binary=:all: numpy==2.2.6 rawpy tifffile Pillow threadpoolctl opencv-python-headless==4.11.0.86
 Check-Exit
 @('python312.zip','.','torchlibs','packages','../upstream','..') | Set-Content "$rt/python312._pth" -Encoding ASCII
-foreach ($file in @('LICENSE','NOTICE','filter.py','render.py','arri_p3.py','pipeline.py','profiles.py','calibration.py','parameters.json','test_render.py','test_transport.py','z8.json')) {
+foreach ($file in @('LICENSE','NOTICE','filter.py','render.py','arri_p3.py','arri_assets.py','pipeline.py','profiles.py','calibration.py','parameters.json','test_render.py','test_arri_library.py','test_transport.py','z8.json')) {
     Copy-Item "$PSScriptRoot/$file" $dir
 }
 & "$rt/python.exe" -I -B "$dir/calibration.py" $repo

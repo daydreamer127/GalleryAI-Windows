@@ -117,16 +117,10 @@ def process(req, dev, sensor):
     if name in ("arri", "llog"):
         root = Path(req["assets"]) / "film" / name
         if name == "arri":
+            # Always pass the local root, including Classic with only official .cube files.
+            argv.extend(["--arri-dir", str(root)])
             if p3:
-                from anycam.engines.arri import DISPLAYS
-                import os
-                relative = Path("LUTs") / DISPLAYS["hdr"]
-                external = os.environ.get("ANYCAM_ARRI_DIR")
-                if not (root/relative).is_file() and not (external and (Path(external)/relative).is_file()):
-                    raise ValueError("缺少 ARRI 官方 65³ P3-D65 PQ LUT，请导入 LogC3 资源或选择 Classic")
-                argv.extend(["--display","hdr"])
-            if (root/"display_sdr.bin").is_file() or (p3 and (root/"LUTs").is_dir()):
-                argv.extend(["--arri-dir",str(root)])
+                argv.extend(["--display", "hdr"])
         if name == "llog":
             lut = Path(req["custom"]) if req.get("custom") else root / (style + ".bin")
             if req.get("custom") or lut.is_file():

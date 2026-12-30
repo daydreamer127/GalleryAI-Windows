@@ -586,36 +586,24 @@ pub fn check(e: &str, l: &str, custom: bool, arri_p3: bool) -> Result<String> {
             files.push("../../optics/upstream/assets/x2d/hasselblad_x2d.bin".into());
         }
         "arri_logc3" => {
-            if arri_p3 {
-                files.push("../../optics/arri_p3.py".into());
+            // Use the filter's resolver for both the resource button and the render.
+            let dir = std::env::current_exe()?.with_file_name("optics");
+            if !dir.join("arri_assets.py").is_file() || !dir.join("arri_p3.py").is_file() {
+                return Ok("缺少 ARRI 模块，请解压完整安装包".into());
             }
-            let external = std::env::var_os("ANYCAM_ARRI_DIR").map(std::path::PathBuf::from);
-            let lut = if arri_p3 {
-                "LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube"
-            } else {
-                "LUTs/ARRI_LogC3-to-Gamma24_Rec709_D65-Classic_33.cube"
-            };
-            if !external.as_ref().is_some_and(|dir| dir.join(lut).is_file()) {
-                files.push(if arri_p3 {
-                    format!("film/arri/{lut}")
-                } else {
-                    "film/arri/display_sdr.bin".into()
-                });
-            }
-            if l != "standard"
-                && !external.is_some_and(|dir| {
-                    dir.join("LookLibrary").read_dir().is_ok_and(|mut it| {
-                        it.any(|r| {
-                            r.is_ok_and(|f| {
-                                let n = f.file_name();
-                                let name = n.to_string_lossy();
-                                name.starts_with(&format!("{l} ")) && name.ends_with(".cube")
-                            })
-                        })
-                    })
-                })
+            let mut cmd = std::process::Command::new(dir.join("runtime/python.exe"));
+            #[cfg(windows)]
             {
-                files.push(format!("film/arri/look_{l}.bin"))
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            let result = cmd.current_dir(&dir)
+                .args(["-I", "-B", "-X", "utf8", "arri_assets.py", "check"])
+                .arg(root.join("film/arri")).arg(l)
+                .arg(if arri_p3 { "hdr" } else { "sdr" }).output()?;
+            if !result.status.success() {
+                let message = String::from_utf8_lossy(&result.stderr);
+                return Ok(message.lines().last().unwrap_or("ARRI 资源检查失败").to_owned());
             }
         }
         "leica_llog" if !custom && std::env::var_os("ANYCAM_LLOG_DIR").is_none() => {

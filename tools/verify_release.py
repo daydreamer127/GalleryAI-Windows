@@ -35,7 +35,15 @@ with ZipFile(sys.argv[1]) as z:
     required = ['NOTICE.md','LICENSE','RELEASE-1.3.0.md','film/raw-source.zip',
                 'media/python312.dll','licenses/ai/GAIC-MIT.txt']
     if prefix+'optics/runtime/python.exe' in names:
-        required += ['MIXED-LICENSES.md','optics/LICENSE','optics/NOTICE','optics/original.zip',
+        root = 'film/data/film/arri/'
+        arri = json.loads((repo/'tools/arri-files.json').read_text())
+        expected = {prefix+root+name for name in arri}
+        if len(expected)!=89 or expected!={n for n in names if n.lower().endswith('.cube')}:
+            raise ValueError('Expected only the 87 LogC3 Looks and 2 display cubes')
+        for name,digest in arri.items():
+            if hashlib.sha256(read(root+name)).hexdigest()!=digest:
+                raise ValueError(name)
+        required += ['optics/arri_assets.py','optics/test_arri_library.py','MIXED-LICENSES.md' ,'optics/LICENSE','optics/NOTICE','optics/original.zip',
                      'optics/upstream/anycam/cli.py','optics/filter.py','optics/runtime/python312._pth',
                      'optics/runtime/packages/torch/lib/torch_cpu.dll','jtl-core/worker.py',
                      'jtl-core/native-source.zip','jtl-core/unicorn-2.1.4.tar.gz']

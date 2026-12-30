@@ -145,19 +145,14 @@ def integrate(repo):
     if display == "hdr" and not request.get():
         nits =""")
     change("cli.py", '    if args.display == "hdr":\n        desc += f" peak={info', '    if "peak_nits" in info:\n        desc += f" peak={info')
-    change(file, "    if d is None or not", """    if d and (Path(d) / 'display_sdr.bin').is_file():
-        return Path(d)
-    if d is None or not""")
-    change(file, "    hits = sorted(", """    if code.isdigit() and (root / f'look_{code}.bin').is_file():
-        return root / f'look_{code}.bin'
-    if os.environ.get('ANYCAM_ARRI_DIR') and not list(root.glob(f'LookLibrary/{code} *.cube')):
-        root = Path(os.environ['ANYCAM_ARRI_DIR'])
-    hits = sorted(""")
-    change(file, '    disp_t = cube_t(root / "LUTs" / DISPLAYS[display], dev)', '''    local = root / f"display_{display}.bin"
-    display_path = root / "LUTs" / DISPLAYS[display]
-    if not display_path.is_file() and os.environ.get("ANYCAM_ARRI_DIR"):
-        display_path = Path(os.environ["ANYCAM_ARRI_DIR"]) / "LUTs" / DISPLAYS[display]
-    disp_t = cube_t(local if display == "sdr" and local.is_file() else display_path, dev)''')
+    change("cli.py", "    root = arri.arri_dir(args.arri_dir)",
+           "    root = Path(args.arri_dir) if args.arri_dir else arri.arri_dir(None)")
+    change("cli.py", "    look = arri.find_look(root, args.look) if args.look else None",
+           "    from arri_assets import look_file\n    look = look_file(root, args.look) if args.look else None")
+    change(file, '    disp_t = cube_t(root / "LUTs" / DISPLAYS[display], dev)',
+           "    from arri_assets import display_file\n    disp_t = cube_t(display_file(root, display), dev)")
+    change(file, "    for line in Path(path).read_text().splitlines():",
+           "    for line in Path(path).read_text(encoding='utf-8-sig').splitlines():")
     change(file, "    return as_t(read_cube(path), dev)", """    from pipeline import binary_cube
     table = binary_cube(path)
     return as_t(read_cube(path) if table is None else table, dev)""")

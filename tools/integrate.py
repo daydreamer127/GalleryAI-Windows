@@ -40,8 +40,8 @@ def main():
         'bin','__pycache__','*.lib','*.pdb','direct_url.json','opencv_videoio_ffmpeg*.dll'))
     shutil.rmtree(rt/'packages/torch/include')
     (rt/'python312._pth').write_text('python312.zip\n.\npackages\n../upstream\n..\n',encoding='ascii')
-    for name in ('LICENSE','NOTICE','filter.py','render.py','arri_p3.py','pipeline.py',
-                 'profiles.py','calibration.py','parameters.json','test_render.py','test_transport.py','z8.json','windows-cpu.txt'):
+    for name in ('LICENSE','NOTICE','filter.py','render.py','arri_p3.py','arri_assets.py','pipeline.py',
+                 'profiles.py','calibration.py','parameters.json','test_render.py','test_arri_library.py','test_transport.py','z8.json','windows-cpu.txt'):
         shutil.copy2(ROOT/'optics'/name,engine)
     archive(a.anycam,CAM,engine/'original.zip')
     with zipfile.ZipFile(engine/'original.zip') as z:

@@ -1,6 +1,6 @@
 # Guangyu photo 1.3.0 · 版权、修改与再分发
 
-本项目是独立的非官方 Windows 移植版。Windows 桌面主程序和独立 RAW 解码器按 **GPL-3.0-or-later** 提供，详见 [LICENSE](LICENSE)。保留原始文件的版权与许可。各独立依赖、数据和工具仍受其自身条款约束。本项目不授予任何厂商品牌或商标权，亦不提供担保。
+本项目是独立维护的 AnyCam Windows 桌面项目。原有移植代码的来源与许可保留如下。Windows 桌面主程序和独立 RAW 解码器按 **GPL-3.0-or-later** 提供，详见 [LICENSE](LICENSE)。保留原始文件的版权与许可。各独立依赖、数据和工具仍受其自身条款约束。本项目不授予任何厂商品牌或商标权，亦不提供担保。
 
 ## 代码来源
 
@@ -55,3 +55,7 @@ media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pill
 2026-12-30，Windows 维护者将项目更名为 Guangyu photo，重写构图评分、场景分析、LUT 画像与推荐反馈。历史来源与许可保留。此版另加入用户提供的 Fujifilm X100VI Adobe Standard 目标配置，随程序内嵌，源码不含配置文件。
 
 2026-12-30，集成版另附独立 AnyCam、JTL 运行环境，见 [混合许可说明](MIXED-LICENSES.md)。上文核心版说明仅适用于核心构建。
+
+## v1.3.0 ARRI 显影修订
+
+Windows 维护者修改了 ARRI 资源解析、检查和打包。随包原始 LUT 来自 ARRI，权利归原权利人，桌面程序与适配器的开源许可不涵盖这些数据。参见 [ARRI Look Files](https://www.arri.com/en/learn/image-science/arri-look-files) 与 [ARRI LUT Generator](https://www.arri.com/en/learn-help/learn-help-camera-system/tools/lut-generator)。不得将免费获取理解为额外的再分发授权。
