@@ -15,6 +15,8 @@ with ZipFile(sys.argv[1]) as z:
     if len(names) != len(set(n.casefold() for n in names)):
         raise ValueError("Duplicate Windows path")
     for n in names:
+        if n.lower().endswith(".dcp"):
+            raise ValueError("Unexpected loose DCP: "+n)
         if n.startswith('/') or '..' in n.split('/') or '\\' in n or ':' in n:
             raise ValueError(n)
     prefix, = [n[:-len('GalleryAI.exe')] for n in names if n.endswith("GalleryAI.exe")]
@@ -36,7 +38,7 @@ with ZipFile(sys.argv[1]) as z:
     exe = read('GalleryAI.exe')
     if '1.2.0'.encode('utf-16le') not in exe:
         raise ValueError('Missing v1.2.0 resource')
-    for ident, (name,digest) in json.loads((repo/'dcp/targets.json').read_text()).items():
+    for ident, (name,digest) in json.loads((repo/'tools/targets.json').read_text()).items():
         profile = (repo/'native/targets'/(ident+'.dcp')).read_bytes()
         if hashlib.sha256(profile).hexdigest()!=digest or profile not in exe:
             raise ValueError(name)

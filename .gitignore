@@ -31,8 +31,9 @@ __pycache__/
 *.pfx
 *.log
 
-# Public camera profiles contributed with redistribution permission
-!/dcp/**/*.dcp
 
 /bundled/film/anycam/hasselblad_x2d.bin
 /native/targets/
+
+/dcp/
+*.[dD][cC][pP]

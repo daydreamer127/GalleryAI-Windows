@@ -47,5 +47,5 @@ media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pill
 2026-12-30，Windows 维护者移除旧 Vue 工程、迁移原生控件、接入 GAIC 期刊模型并新增可选的目标机身内嵌配置。历史版本条目仅记录原有来源。
 
 - GAIC 作者 Hui Zeng 等，[研究项目源码与权重来源](https://github.com/HuiZeng/Grid-Anchor-based-Image-Cropping-Pytorch/tree/344e86fb54b4b083d83c405aa63d7fbeeed4fcdc)。Windows 版转换为 ONNX，改用本地 Rust 生成候选并融合主体保护与美学评分。随附 licenses/ai/GAIC-MIT.txt，源码详见 ai/GAIC.md。
-- 六份 Adobe Standard 机身配置由发布者提供并确认已获公开再分发授权。仅作为显影目标数据内嵌于发行程序，清单见 dcp/targets.json。Adobe、相机品牌及配置数据权利属于各自权利人，桌面程序的 GPL 声明不对这些数据另行授权。
+- 六份 Adobe Standard 机身配置由发布者提供并确认已获公开再分发授权。仅作为显影目标数据内嵌于发行程序，清单见 tools/targets.json。Adobe、相机品牌及配置数据权利属于各自权利人，桌面程序的 GPL 声明不对这些数据另行授权。
 - 本地安装工具 anycam-setup 中的适配脚本对应源码树 optics，保留独立 LICENSE 与 NOTICE。AnyCam 与 JTL 运行库不在本次公开核心 ZIP 内。Windows GNU 交叉构建使用 native/prepare.py 修改 GPUI 的 HLSL 路径。

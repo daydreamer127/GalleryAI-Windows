@@ -30,7 +30,7 @@ Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI�
 ## 开发与构建
 
 - `native/src` 为桌面程序，`native/data` 保存风格定义与分类标签。Node 24 下运行 `node native/controls.mjs`、`node tests-release.mjs`。无需安装 npm 依赖。
-- Windows x64 上使用 Visual Studio 开发者 PowerShell、Windows SDK、Rust MSVC、MinGW-w64、Python 3.12。安装 Python 构建依赖 `numpy h5py onnx`。运行 `./build.ps1 -CoreOnly`，可加 `-TargetZip D:\Profiles\dcp.zip` 内嵌 [匹配清单](dcp/targets.json) 中的配置。缺少匹配文件时显式失败。不指定压缩包可构建无内嵌目标的版本。
-- [原始 GAIC 模型与验证](ai/GAIC.md) · [独立 RAW 解码器](raw/README.md) · [DCP](dcp/README.md) · [ARRI P3](ARRI-P3.md)
+- Windows x64 上使用 Visual Studio 开发者 PowerShell、Windows SDK、Rust MSVC、MinGW-w64、Python 3.12。安装 Python 构建依赖 `numpy h5py onnx`。运行 `./build.ps1 -CoreOnly`，可加 `-TargetZip D:\Profiles\dcp.zip` 内嵌 [匹配清单](tools/targets.json) 中的配置。缺少匹配文件时显式失败。不指定压缩包可构建无内嵌目标的版本。
+- [原始 GAIC 模型与验证](ai/GAIC.md) · [独立 RAW 解码器](raw/README.md) · [DCP](docs/camera-profiles.md) · [ARRI P3](ARRI-P3.md)
 - 本地完整构建使用 `./build.ps1`，详见 [AnyCam](optics/README.md) 和 [JTL](jtl/README.md)。本地构建目录含独立第三方组件，禁止直接当作公开核心包发布。
 - [版权与依赖](NOTICE.md) · [桌面主程序 GPL-3.0-or-later](LICENSE) · [历史迁移记录](MIGRATION.md)。各独立组件适用自身许可。AnyCam 的 GPLNC 名称指 No Claude 限制，JTL 的 PolyForm Noncommercial 另有非商业和署名要求。

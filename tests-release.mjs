@@ -142,7 +142,7 @@ const pkg = JSON.parse(read("package.json"));
 assert.equal(pkg.version, "1.2.0");
 assert.match(read("native/Cargo.toml"), /^version = "1\.2\.0"$/m);
 assert.doesNotMatch(read("native/controls.mjs"), /\.vue|new Function|eval\(/);
-const targets = JSON.parse(read("dcp/targets.json"));
+const targets = JSON.parse(read("tools/targets.json"));
 assert.equal(Object.keys(targets).length, 6);
 for (const [id, [file, hash]] of Object.entries(targets)) {
   assert.ok(catalog.engines[id], id);
@@ -152,3 +152,10 @@ for (const [id, [file, hash]] of Object.entries(targets)) {
 assert.ok(!targets.fuji_x100vi);
 assert.ok(read("ai/prepare_models.py").includes("convert_gaic.py"));
 assert.ok(read("native/src/main.rs").includes("gaic_mobilenetv2.onnx"));
+
+import {execFileSync} from "node:child_process";
+import {existsSync} from "node:fs";
+if (existsSync(".git")) {
+  const tracked = execFileSync("git", ["ls-files", "-z"], {encoding:"utf8"}).split("\0");
+  assert.deepEqual(tracked.filter(name=>/^dcp\/|\.dcp$/i.test(name)), [], "Source tree must not ship camera files");
+}

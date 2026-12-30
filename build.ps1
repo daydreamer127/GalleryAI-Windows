@@ -4,7 +4,7 @@ Set-Location $PSScriptRoot
 if (Test-Path out) { throw "Move your previous out directory before building to avoid mixing local resources." }
 $env:GALLERY_TARGETS = "0"
 if ($TargetZip) {
-    python dcp/prepare_targets.py $TargetZip
+    python tools/prepare_targets.py $TargetZip
     if ($LASTEXITCODE) { throw "Target calibration verification failed" }
     $env:GALLERY_TARGETS = "1"
 }
