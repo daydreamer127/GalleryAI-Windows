@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-PerryLink-GPLNC-1.0
 """Shared by GPUI's resource check and the AnyCam worker. No torch import."""
-import os
+from vendor_assets import roots as asset_roots, leica
 import re
 import sys
 from pathlib import Path
@@ -12,10 +12,7 @@ DISPLAYS = {
 
 
 def roots(root):
-    yield Path(root)
-    external = os.environ.get('ANYCAM_ARRI_DIR')
-    if external and Path(external) != Path(root):
-        yield Path(external)
+    return asset_roots(root, 'arri')
 
 
 def usable(path):
@@ -55,6 +52,9 @@ def look_file(root, code):
 if __name__ == '__main__':
     try:
         _, command, root, code, display = sys.argv
+        if command == 'llog':
+            leica(Path(root), code)
+            sys.exit(0)
         if command != 'check':
             raise ValueError('Expected check')
         display_file(root, display)

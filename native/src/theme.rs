@@ -17,38 +17,34 @@ pub struct Theme {
 
 pub const DARK: Theme = Theme {
     light: false,
-    background: 0x101119,
-    panel: 0x191b27,
-    stage: 0x101010,
-    text: 0xf1f1fc,
-    muted: 0xb5b8d1,
-    button: 0x2a2d40,
-    selected: 0x424676,
-    hover: 0x474b70,
-    accent: 0xbac3ff,
+    background: 0x141416,
+    panel: 0x1c1c20,
+    stage: 0x202020,
+    text: 0xececf0,
+    muted: 0xaaaab5,
+    button: 0x303036,
+    selected: 0x404056,
+    hover: 0x3b3b43,
+    accent: 0xb5bff2,
     on_accent: 0x171c46,
-    line: 0x424660,
+    line: 0x37373e,
 };
 pub const LIGHT: Theme = Theme {
     light: true,
-    background: 0xeff0f9,
+    background: 0xf2f2f5,
     panel: 0xffffff,
-    stage: 0xe5e5e5,
+    stage: 0xd6d6d6,
     text: 0x191c32,
     muted: 0x505675,
-    button: 0xe2e5f6,
-    selected: 0xcbd1ff,
-    hover: 0xd2d6fa,
-    accent: 0x424da5,
+    button: 0xe4e4ea,
+    selected: 0xd9dcf1,
+    hover: 0xe2e3ee,
+    accent: 0x535f94,
     on_accent: 0xffffff,
-    line: 0xc6cae1,
+    line: 0xd6d6e0,
 };
 
 impl Theme {
-    pub fn highlight(self) -> u32 {
-        if self.light { 0x5661ba } else { 0xd9ddff }
-    }
-
     fn file() -> Option<std::path::PathBuf> {
         crate::favorites_file().map(|p| p.with_file_name("theme.txt"))
     }
@@ -103,9 +99,8 @@ mod tests {
                 (t.muted, t.panel),
                 (t.muted, t.stage),
                 (t.on_accent, t.accent),
-                (t.on_accent, t.highlight()),
-                (t.text, if t.light { 0xe1e5fb } else { 0x373b53 }),
-                (t.muted, if t.light { 0xe1e5fb } else { 0x1d2036 }),
+                (t.text, t.panel),
+                (t.muted, if t.light { 0xf6f6fa } else { 0x222227 }),
             ] {
                 let (x, y) = (luminance(fg), luminance(bg));
                 assert!((x.max(y) + 0.05) / (x.min(y) + 0.05) >= 4.5);

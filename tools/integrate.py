@@ -40,7 +40,7 @@ def main():
         'bin','__pycache__','*.lib','*.pdb','direct_url.json','opencv_videoio_ffmpeg*.dll'))
     shutil.rmtree(rt/'packages/torch/include')
     (rt/'python312._pth').write_text('python312.zip\n.\npackages\n../upstream\n..\n',encoding='ascii')
-    for name in ('LICENSE','NOTICE','filter.py','render.py','arri_p3.py','arri_assets.py','pipeline.py',
+    for name in ('LICENSE','NOTICE','filter.py','render.py','arri_p3.py','arri_assets.py','vendor_assets.py','vendor.json','pipeline.py',
                  'profiles.py','calibration.py','parameters.json','test_render.py','test_arri_library.py','test_transport.py','z8.json','windows-cpu.txt'):
         shutil.copy2(ROOT/'optics'/name,engine)
     archive(a.anycam,CAM,engine/'original.zip')
@@ -53,7 +53,9 @@ def main():
             'assets/raw-core-src','assets/rt-highlights-src','tools','SOURCE_BUILD.md','LICENSE.md','notices','assets/m10r/README.md')
     shutil.copy2(ROOT/'jtl/smoke.py',app/'jtl-core')
     for f in app.rglob('*'):
-        if f.suffix.lower() in {'.dcp','.apk','.jar','.cube'} or f.is_symlink():
+        if f.suffix.lower() in {'.dcp','.apk','.jar','.cube','.lut'} or f.is_symlink() or (
+                f.is_file() and f.relative_to(app).as_posix().lower().startswith(
+                    ('film/data/film/arri/','film/data/film/llog/'))):
             raise ValueError(f)
 if __name__ == '__main__':
     main()

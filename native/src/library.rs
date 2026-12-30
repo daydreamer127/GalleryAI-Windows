@@ -576,7 +576,7 @@ impl Gallery {
         let rows = self.visible.len().div_ceil(cols);
         let mut tools = self
             .theme
-            .glass()
+            .matte()
             .p_2()
             .flex()
             .flex_wrap()

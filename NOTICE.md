@@ -58,4 +58,4 @@ media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pill
 
 ## v1.3.0 ARRI 显影修订
 
-Windows 维护者修改了 ARRI 资源解析、检查和打包。随包原始 LUT 来自 ARRI，权利归原权利人，桌面程序与适配器的开源许可不涵盖这些数据。参见 [ARRI Look Files](https://www.arri.com/en/learn/image-science/arri-look-files) 与 [ARRI LUT Generator](https://www.arri.com/en/learn-help/learn-help-camera-system/tools/lut-generator)。不得将免费获取理解为额外的再分发授权。
+Windows 维护者修改了 ARRI 资源解析、检查和打包。开发版运行时从 ARRI 与 Leica 官方站点获取 LUT，权利归原权利人，桌面程序与适配器的开源许可不涵盖这些数据。参见 [ARRI Look Files](https://www.arri.com/en/learn/image-science/arri-look-files) 与 [ARRI LUT Generator](https://www.arri.com/en/learn-help/learn-help-camera-system/tools/lut-generator)。不得将免费获取理解为额外的再分发授权。

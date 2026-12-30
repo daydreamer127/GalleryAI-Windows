@@ -677,7 +677,8 @@ impl Gallery {
                                     .trim_end_matches('_')
                                     .trim_end_matches("_65")
                                     .trim_end_matches("_33")
-                                    .trim_end_matches("_rec2020_llog_to_rec709_gamma24");
+                                    .trim_end_matches("_rec2020_llog_to_rec709_gamma24")
+                                    .trim_end_matches("_rec709");
                                 let Some(slot) = looks
                                     .iter()
                                     .find(|v| v.0 == key)
@@ -961,9 +962,10 @@ impl Gallery {
             .py(px(6.))
             .text_sm()
             .cursor_pointer()
-            .bg(rgba((t.button << 8) | if toolbar { 0x88 } else if row { 0x00 } else { 0xcc }))
-            .when(on, |d| d.bg(t.selected_fill(accent)))
+            .bg(rgba((t.button << 8) | if row { 0x00 } else { 0xff }))
+            .when(on, |d| d.rounded_xl().bg(t.selected_fill(accent)))
             .when(toolbar, |d| d.rounded_full().flex_shrink_0())
+            .when((930_000_001..930_000_040).contains(&id), |d| d.flex_shrink_0())
             .when(id == 940_000_015, |d| d.max_w(px(210.)))
             .text_color(rgb(if on { t.on_accent } else { t.text }))
             .hover(move |d| d.bg(rgb(t.hover)).text_color(rgb(t.text)))
@@ -1232,14 +1234,14 @@ impl Render for Gallery {
         } else if compact {
             180.
         } else {
-            214.
+            226.
         };
         let rw = if self.studio.widths[1] > 0. {
             self.studio.widths[1].clamp(260., (width * 0.34).max(260.))
         } else if compact {
             266.
         } else {
-            286.
+            324.
         };
         let short = f32::from(window.viewport_size().height) < 740.;
         let t = self.theme;
@@ -1260,11 +1262,14 @@ impl Render for Gallery {
         };
         let listed = self.visible.len();
         let favorite = p.is_some_and(|path| self.favorites.contains(path));
-        let left = div()
+        let gallery = div()
+            .id("gallery-scroll")
+            .overflow_y_scroll()
+            .min_h_0()
+            .flex_1()
             .flex()
             .flex_col()
-            .w(px(lw))
-            .flex_shrink_0()
+            .w_full()
             .bg(rgb(self.inspect.tint(t.panel, 2)))
             .border_1()
             .border_color(rgba((t.line << 8) | 0x88))
@@ -1358,7 +1363,7 @@ impl Render for Gallery {
                 )
                 .track_scroll(self.listed_scroll.clone())
                 .flex_1()
-                .min_h_0(),
+                .min_h(px(100.)),
             );
         let mut right = div()
             .id("controls")
@@ -1366,12 +1371,13 @@ impl Render for Gallery {
             .flex_col()
             .w(px(rw))
             .flex_shrink_0()
-            .overflow_hidden()
+            .overflow_y_scroll()
+            .gap(px(if short { 5. } else { 8. }))
             .bg(rgb(self.inspect.tint(t.panel, 2)))
             .border_1()
             .border_color(rgba((t.line << 8) | 0x88))
             .rounded_2xl()
-            .p_3();
+            .p(px(if compact { 10. } else { 16. }));
         let label = |n: usize| {
             self.profiles
                 .get(n.wrapping_sub(1))
@@ -1402,11 +1408,11 @@ impl Render for Gallery {
             .child(
                 div()
                     .flex()
-                    .gap_1()
+                    .gap(px(6.))
                     .my_1()
                     .rounded_xl()
                     .p_1()
-                    .bg(rgba((t.button << 8) | 0x78))
+                    .bg(rgb(t.button))
                     .child(
                         button(0, "普通编辑".into(), self.ordinary, cx)
                             .flex_1()
@@ -1443,6 +1449,7 @@ impl Render for Gallery {
         if self.cropping {
             let mut panel = div()
                 .id("crop-panel")
+                .flex().flex_col().gap(px(if short { 6. } else { 10. }))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll();
@@ -1478,7 +1485,7 @@ impl Render for Gallery {
             } else if self.analyzing {
                 panel = panel.child(section("正在分析构图…".into()))
             }
-            let mut ratios = div().flex().flex_wrap().gap_1();
+            let mut ratios = div().flex().flex_wrap().gap(px(6.));
             for (i, (label, _, _)) in crop::RATIOS.iter().enumerate() {
                 ratios = ratios.child(self.btn(
                     920_000_010 + i,
@@ -1516,6 +1523,7 @@ impl Render for Gallery {
             let a = &self.edit;
             let mut panel = div()
                 .id("edit-options")
+                .flex().flex_col().gap(px(if short { 6. } else { 10. }))
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll();
@@ -1945,7 +1953,7 @@ impl Render for Gallery {
                 for (i, o) in rows.iter().enumerate() {
                     let value = display.adjust(o, 0);
                     let id = 910_000_000 + i * 4;
-                    let mut row = div().flex().gap_1();
+                    let mut row = div().flex().gap(px(6.));
                     let wide = o["items"].as_array().is_some_and(|v| v.len() > 12)
                         || o["step"].is_number();
                     for (offset, caption) in ["−10", "−", "+", "+10"].iter().enumerate() {
@@ -1972,7 +1980,7 @@ impl Render for Gallery {
                     .child(pane);
             } else {
                 right = right.child(section(format!("引擎  /  {}", self.modes[self.engine].1)));
-                let mut engines = div().flex().flex_wrap().gap_1();
+                let mut engines = div().flex().flex_wrap().gap(px(6.));
                 for (i, m) in self.modes.iter().enumerate() {
                     engines = engines.child(
                         self.btn(
@@ -2071,7 +2079,7 @@ impl Render for Gallery {
         } else {
             stage = stage.child("预览不可用")
         }
-        let mut tools = t.glass().p_1().flex().flex_wrap().gap_1().items_center();
+        let mut tools = t.matte().p_2().flex().flex_wrap().gap(px(7.)).items_center();
         if p.is_some() {
             tools = tools
                 .child(self.btn(940_000_000, "上一张".into(), false, cx))
@@ -2094,7 +2102,7 @@ impl Render for Gallery {
             if !self.ordinary && self.settings.arri_p3(e) {
                 right = right.child(section(
                     if self.settings.hdr(e) {
-                        "Display P3 · 普通导出为 SDR，HDR 请用下方专用按钮"
+                        "Display P3 · 普通导出为 SDR，HDR 请用专用导出按钮"
                     } else {
                         "Display P3 · SDR"
                     }
@@ -2196,6 +2204,16 @@ impl Render for Gallery {
                 cx,
             ))
         }
+        let mut viewer_tools = p.map(|_| {
+            div().id("viewer-tools").overflow_y_scroll().flex_shrink_0()
+                .max_h(px(if self.studio.left { 138. } else if short { 176. } else { 264. }))
+                .child(tools)
+        });
+        let mut left = div().flex().flex_col().gap_2().w(px(lw)).min_h_0()
+            .flex_shrink_0().child(gallery);
+        if !self.studio.left && !self.lib.grid {
+            left = left.children(viewer_tools.take());
+        }
         let center = div()
             .flex_1()
             .min_w_0()
@@ -2216,16 +2234,7 @@ impl Render for Gallery {
                     )
                 },
             )
-            .when(p.is_some(), |d| {
-                d.child(
-                    div()
-                        .id("viewer-tools")
-                        .max_h(px(if short { 146. } else { 202. }))
-                        .overflow_y_scroll()
-                        .flex_shrink_0()
-                        .child(tools),
-                )
-            })
+            .when(self.studio.left, |d| d.children(viewer_tools.take()))
             .when(p.is_some(), |d| {
                 d.child(
                     div()
@@ -2251,7 +2260,7 @@ impl Render for Gallery {
                 )
             });
         let mut bar = t
-            .glass()
+            .matte()
             .flex()
             .flex_wrap()
             .items_center()
@@ -2471,6 +2480,7 @@ fn main() {
         return;
     }
     Application::new().run(|cx| {
+        optics::prepare_resources();
         search_input::bind(cx);
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {

@@ -122,9 +122,8 @@ def process(req, dev, sensor):
             if p3:
                 argv.extend(["--display", "hdr"])
         if name == "llog":
-            lut = Path(req["custom"]) if req.get("custom") else root / (style + ".bin")
-            if req.get("custom") or lut.is_file():
-                argv.extend(["--lut", str(lut)])
+            from vendor_assets import leica
+            argv.extend(["--lut", str(leica(root, style, req.get("custom")))])
 
     argv.extend(camera_options(req["engine"], s))
     args = cli.build_parser().parse_args(argv)

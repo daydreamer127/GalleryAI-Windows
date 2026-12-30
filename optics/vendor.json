@@ -1,0 +1,400 @@
+[
+  {
+    "url": "https://arri.canto.de/direct/other/0gk2u4aiep401b1rqfgatlqn7v/79YhGj_75U5GnJMW6Q3KJn3qYe4/original?content-type=application%2Fzip&name=ARRI+-+LogC3+LUT+Package_data.zip",
+    "sha": "bf9a26d138378424964079fc9201474dd5b97ad586cc711457bfa2145ffe2bd3",
+    "files": {
+      "ARRI_LogC3_v1-2-1_LUT_Package/LUTs/ARRI_LogC3-to-Gamma24_Rec709_D65-Classic_33.cube": [
+        "arri/LUTs/ARRI_LogC3-to-Gamma24_Rec709_D65-Classic_33.cube",
+        "29212a71808ab22f2819b904b3730fa4231b5841d883e43ec17610096dc38879"
+      ],
+      "ARRI_LogC3_v1-2-1_LUT_Package/LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube": [
+        "arri/LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube",
+        "393f5a153fc6400296417a641bd6746495715031222956119aeba517d7ced48d"
+      ]
+    }
+  },
+  {
+    "url": "https://arri.canto.de/direct/other/27l7vgn15p6kj0or4labq57f5g/nPgi_Ik_Qd6Z-rpv0-hJ4jopbSA/original?content-type=application%2Fzip&name=ARRI+Look+Library+LogC3+%28log-to-log%29+3D+LUTs_data.zip",
+    "sha": "5ad40766ff23cbb451eb5d76a21ad3874a817a18884471cd645fb33a9c67cc28",
+    "files": {
+      "ARRI Look Library LogC3 (log-to-log)/7111 Low Contrast.cube": [
+        "arri/LookLibrary/7111 Low Contrast.cube",
+        "75ae7add24fe73e8bc0c9134ae5505eef8b44e5ba8a581c3be1a6e93e178da51"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5111 Nature.cube": [
+        "arri/LookLibrary/5111 Nature.cube",
+        "f989ea9d2dc9df4dd5c9e1d6b8a094004475d2ec038344cc7729dcd7b94c36dc"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8160 60s.cube": [
+        "arri/LookLibrary/8160 60s.cube",
+        "d32275485b9c9f8bbc48af5f4107e7ba97dca9a13281d9311f92a28c8b132e77"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5120 City.cube": [
+        "arri/LookLibrary/5120 City.cube",
+        "9ff383209efcbffc397a2cb97e698e2f677914b0d86f90619cfeeac60dfdad76"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6610 Desert.cube": [
+        "arri/LookLibrary/6610 Desert.cube",
+        "85a4a052bbfa271d86511f7fe727eba503b34e16da538b8e3fcb4b0bddd8e9ac"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3250 Cross.cube": [
+        "arri/LookLibrary/3250 Cross.cube",
+        "7920b1c3a4c9f77bf39069d110279d5462235e15094144fe3138a17dddb25f7c"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4130 Tinted - Orange.cube": [
+        "arri/LookLibrary/4130 Tinted - Orange.cube",
+        "0bdeab22832043df30ff1926ca1723506209c1a90bdce7a8de25fa4039d223e2"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6121 Cold.cube": [
+        "arri/LookLibrary/6121 Cold.cube",
+        "681f7e6a06bf813398699f4f2010e8e79dd972a6400b282fae2dc4fbf7784ae6"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3410 Film - Teal and orange.cube": [
+        "arri/LookLibrary/3410 Film - Teal and orange.cube",
+        "e7ed78393eeac1b5aee4c0cdb61d992d3d2728cffb2f8fa0f186f87c6abad546"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/7120 High Contrast.cube": [
+        "arri/LookLibrary/7120 High Contrast.cube",
+        "048feab4359654b2809cc3a432e4fd24bf36ab65af26de9ce6bbde86f8e6c3f8"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8130 30s.cube": [
+        "arri/LookLibrary/8130 30s.cube",
+        "fecb186d6f3ad7ccb0ef84412bc6783d19099827af5609cb99f1d0c631abcd4a"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/7131 High Key.cube": [
+        "arri/LookLibrary/7131 High Key.cube",
+        "ed93d7a6198870cee5d54f1df109cb23810269a811392f6cc09149b0422a165b"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3110 Film A.cube": [
+        "arri/LookLibrary/3110 Film A.cube",
+        "cee155989194d1a63eb07454d894a400c9716248aa14b99e902cae8b66e33fa5"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6111 Warm.cube": [
+        "arri/LookLibrary/6111 Warm.cube",
+        "3a196785f67802965f1fe2624cfa3e54ee68b34df63b6fe28b8009a3d0c41979"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/7110 Low Contrast.cube": [
+        "arri/LookLibrary/7110 Low Contrast.cube",
+        "342afa2ba3cc0039268ed839a89d928f4444eb652dea60c2109470c5bb155f5c"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3231 Retro.cube": [
+        "arri/LookLibrary/3231 Retro.cube",
+        "8b8b013ba9c3d017481fb244bbbcfab52b09ce830724fe01b9695c3f288cbded"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3112 Film C.cube": [
+        "arri/LookLibrary/3112 Film C.cube",
+        "a217df0aa2316654c30bbe7ca72f825739f08c8d8644daa4eb20ecbbe1fc96ec"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3114 Film E.cube": [
+        "arri/LookLibrary/3114 Film E.cube",
+        "23f2daf0c494a39d26bd9092df6bc9c6ef01422378c91438419105703b7731c3"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5210 Vibrant.cube": [
+        "arri/LookLibrary/5210 Vibrant.cube",
+        "8b68d8ead0d2c1b76fb6b7d5d2f58780d1a75a44a7d55a1cce0736c2aff4b5d0"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4230 Tinted - Yellow.cube": [
+        "arri/LookLibrary/4230 Tinted - Yellow.cube",
+        "35e8748c9c51e703475a43fac76d50acf3f1c7dd409511329e8ab104488dc1df"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8190 90s.cube": [
+        "arri/LookLibrary/8190 90s.cube",
+        "8167643bae15150ddd1915aafb280e9b07cc778d3e4a9443cc344a86591898bf"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3150 Film process - Bleach bypass.cube": [
+        "arri/LookLibrary/3150 Film process - Bleach bypass.cube",
+        "caf0092beb84a9bc4f133d84c3372b3d5e791a0cc1a6f286e489606856eae37b"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4131 Tinted - Orange.cube": [
+        "arri/LookLibrary/4131 Tinted - Orange.cube",
+        "f999a74ca222b7f39a93ad1557b223175eb72efc0bd0c605df37e57b532db601"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3411 Film - Teal and orange.cube": [
+        "arri/LookLibrary/3411 Film - Teal and orange.cube",
+        "4ebfdb4ce375dcb3589c1b0230664b2f3be2c144e3f18ae203f58421e866e4e8"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5131 Suburban.cube": [
+        "arri/LookLibrary/5131 Suburban.cube",
+        "fa2320f25b1095221e0bee331cb50a5e80afd1d541d61d58b8c33813ee7c7c25"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5121 City.cube": [
+        "arri/LookLibrary/5121 City.cube",
+        "6732f5531d14749cedcadc6f6ed3662413747be545fe755e855572ab4f00dd23"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6410 Sunset.cube": [
+        "arri/LookLibrary/6410 Sunset.cube",
+        "50201cd9c0f87425a1e250677aeb482084dab5d5066251143ef554f9caa73d4c"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3220 Analog.cube": [
+        "arri/LookLibrary/3220 Analog.cube",
+        "bfa0225eb420a7c5028fb433533763ea8471221218d8524347ccf6f1bd25ef37"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/9111 Dream.cube": [
+        "arri/LookLibrary/9111 Dream.cube",
+        "041c752e541107c73e5a92133074b9d162d0cdea97d3c003d7f91f5ed5316bd0"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/2130 Beauty.cube": [
+        "arri/LookLibrary/2130 Beauty.cube",
+        "37bece99b86c7452dc75857fb3d4a9b985c599d327e26781ae0a6c09e2afd9ea"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6120 Cold.cube": [
+        "arri/LookLibrary/6120 Cold.cube",
+        "fd4847ed2e1bd38bc4d01619b29a4c9c7016aa914e6f6090fd1752ed97d3f389"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6310 Pastel.cube": [
+        "arri/LookLibrary/6310 Pastel.cube",
+        "59dd27d832b26734d8aaf36f2b8d19b2348fe4e68e5baf556c3b4c78c47429d5"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4170 Tinted - Blue sky.cube": [
+        "arri/LookLibrary/4170 Tinted - Blue sky.cube",
+        "0d67619899d4a042ed6a4a8cb1fbc371fb34438e23c5a7156eb9b6d6c69a7242"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/7140 Low Key.cube": [
+        "arri/LookLibrary/7140 Low Key.cube",
+        "59e11870b308d1f14482d64c02aa7bc951a296a7639426ddf3961f2b9b3e361d"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/9120 Flash Back.cube": [
+        "arri/LookLibrary/9120 Flash Back.cube",
+        "1423c56cbe473883e86154df69ed153a9211b0128a5d192116dbde2b5af2bdac"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4190 Tinted - Aqua.cube": [
+        "arri/LookLibrary/4190 Tinted - Aqua.cube",
+        "9e0fe585af86c498c155ff821ac117d5ebdf64ab0df1d4c4d8fdc624ca374b95"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4210 Tinted - Green.cube": [
+        "arri/LookLibrary/4210 Tinted - Green.cube",
+        "e5986c861dd6886e990196bfaca57161204a0e06b7e6f72da384e1e0eb4ac488"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4180 Tinted - Ocean.cube": [
+        "arri/LookLibrary/4180 Tinted - Ocean.cube",
+        "1b98abaddc3b85f0aeaa6ba8a7b82f2dbc27a36c38a7c139b729a96839c4bdec"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4150 Tinted - White.cube": [
+        "arri/LookLibrary/4150 Tinted - White.cube",
+        "99cd84d1c8613df1a2c13198c8cad8ce2556ac84150da9005b16a01ed5d4d5b0"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6110 Warm.cube": [
+        "arri/LookLibrary/6110 Warm.cube",
+        "a8587aaeedd3b9436a5ffa681df90b65126564a5fe348e38000658bd0e86549a"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8150 50s.cube": [
+        "arri/LookLibrary/8150 50s.cube",
+        "69134d1b4e3c8306cea990c0db2f85c69e83ae5b21dd23c6f31cbb66a7b40e30"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3111 Film B.cube": [
+        "arri/LookLibrary/3111 Film B.cube",
+        "ef7a8ed92baf4109236131bbb51b3a55a9bbeaff980577f2df845d418096a30a"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/9210 Day for Night.cube": [
+        "arri/LookLibrary/9210 Day for Night.cube",
+        "b5244af6f214031e83f6866ec1f70f626dbf3709d254cad6c73f8df8a3098835"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3151 Film Process - Bleach bypass.cube": [
+        "arri/LookLibrary/3151 Film Process - Bleach bypass.cube",
+        "8cb65a1b31b201fc4bfbe021e797e9ebbd101deed0c4a9f32ebe015e9c287fb1"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3240 Faded.cube": [
+        "arri/LookLibrary/3240 Faded.cube",
+        "ab58dd1293f8f023581b1a2c6a834058352fb7c2f262fd27f06c1b36cbe4b256"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/9211 Day for Night.cube": [
+        "arri/LookLibrary/9211 Day for Night.cube",
+        "abbdefb9540dae60b29fb0cbf63938abf5b57f60c79ca5cb4320763dd12420e9"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5122 City.cube": [
+        "arri/LookLibrary/5122 City.cube",
+        "288c5b6cb38341ba57082d5fa80e51a7eb03c81d5e7fcf182ef2934c99907987"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3230 Retro.cube": [
+        "arri/LookLibrary/3230 Retro.cube",
+        "be81d70379795730f606dfee72444335a3c5918d0f63a713554b318f3a1bce43"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4240 Tinted - Fire.cube": [
+        "arri/LookLibrary/4240 Tinted - Fire.cube",
+        "e3bf6b26c91defd20f43a5dbef8db8a9f63e3d3b1bfd1c0dac7266ec9d019703"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3211 Vintage.cube": [
+        "arri/LookLibrary/3211 Vintage.cube",
+        "368062e91b8278d3fbb688c84d7323dc7431bb600653a2c0022eaebc55cd3689"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/1120 Black and White - Night sky.cube": [
+        "arri/LookLibrary/1120 Black and White - Night sky.cube",
+        "c7edaca9f371eb0f884289d3b4f706ca6e613a4995ac257ba71d3b31efd0306d"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4160 Tinted - Teal.cube": [
+        "arri/LookLibrary/4160 Tinted - Teal.cube",
+        "0006db284f1c72008ab3c9d1ea85eb49b77e06cdc1892447bfc7410d5e7ed323"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5220 Desaturated.cube": [
+        "arri/LookLibrary/5220 Desaturated.cube",
+        "f8a1ad459c6b0f4114c023b6a70999eaf3b05da15646050359be649ca6194b0f"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/1111 Black and White.cube": [
+        "arri/LookLibrary/1111 Black and White.cube",
+        "1d7b86c17a724a843125ea69b753e0ee58e7666d642ca4a3e8891e42125535d5"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5130 Suburban.cube": [
+        "arri/LookLibrary/5130 Suburban.cube",
+        "78626b3a1eea0ad7ea3338da08bd527b47b306aee59e1732e964b4b5d5dcb5e3"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/2110 Commercial.cube": [
+        "arri/LookLibrary/2110 Commercial.cube",
+        "8218a2391ac2cf9cdf1bf4e110abed58c4d1e4c67975580c99ace0b517d15818"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3420 Video - Teal and orange.cube": [
+        "arri/LookLibrary/3420 Video - Teal and orange.cube",
+        "2b4d1617f4384cea9a8d504c9f9a8337cf732431d5710c89aa7cd2728a32832f"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3210 Vintage.cube": [
+        "arri/LookLibrary/3210 Vintage.cube",
+        "7933de3373537e4ede888023ff3538e99c6db1ed596cc2a40a9e18c1c1c5bf06"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5230 Saturated.cube": [
+        "arri/LookLibrary/5230 Saturated.cube",
+        "d362101466ef34a2d8e2a3e5d7bcb737b307a9341d790f8c22a7e789f21f673c"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6210 Spring.cube": [
+        "arri/LookLibrary/6210 Spring.cube",
+        "1fb18c557dd22a9ec1e06713127253d404357cc98f8723631817a8770c8b17a9"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4110 Tinted - Desert.cube": [
+        "arri/LookLibrary/4110 Tinted - Desert.cube",
+        "dccca631a92eb567e3ae7cfc9b56ae5403c8b95897ba686121e51626e1e0aa91"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8140 40s.cube": [
+        "arri/LookLibrary/8140 40s.cube",
+        "4ef42b6f2cc468d214e9349dbcb8563b6dae3f476ad786f63b78465804e843b3"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/5110 Nature.cube": [
+        "arri/LookLibrary/5110 Nature.cube",
+        "53014dcf5f2867d291aba31cb0f35ee2f2875cfa98a5503fb4b1753526a87803"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6240 Winter.cube": [
+        "arri/LookLibrary/6240 Winter.cube",
+        "2f05df2b7f8c9806bff35e3564382db4c9fb51ac1df7da86e297784be3de5897"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8120 20s.cube": [
+        "arri/LookLibrary/8120 20s.cube",
+        "0b50bbb1898d8f2f8155b05984c7fa9db185781c4fe97fb4bd0f21001d26ddc7"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/2121 Fashion.cube": [
+        "arri/LookLibrary/2121 Fashion.cube",
+        "8f219764339ebe01da282053198e0e071d66c17ee942ee1cae91644414fd59c8"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4220 Tinted - Magenta.cube": [
+        "arri/LookLibrary/4220 Tinted - Magenta.cube",
+        "a2bc329357fb32802786cfc6aea9e063bddf270e1c028f538616fc2567e5cccf"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/2111 Commercial.cube": [
+        "arri/LookLibrary/2111 Commercial.cube",
+        "7a54a9819bcd693878fb8fd2e862b8b7f35f8fa46fbcc9dbe871b21131c3ba94"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6620 Snow.cube": [
+        "arri/LookLibrary/6620 Snow.cube",
+        "5a5416285af5a7656f6fa2c0b8dacc36e9231de6722f6b0045a3582a0c6a7bfb"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6230 Autumn.cube": [
+        "arri/LookLibrary/6230 Autumn.cube",
+        "f22b568c4039f5b2002377f617b3fb0dab41d564a803bc47278cc34bcc46b333"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8170 70s.cube": [
+        "arri/LookLibrary/8170 70s.cube",
+        "3c35c1a035cbcb3d484264890e70e49c482816ba74b05ce3bc2a0be82db023a6"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3241 Faded.cube": [
+        "arri/LookLibrary/3241 Faded.cube",
+        "c7e4a13484b08b0efaa1855320e26f6902fc388e4bab316b8deedfb99a4121f0"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/2120 Fashion.cube": [
+        "arri/LookLibrary/2120 Fashion.cube",
+        "db599158bc0752b8ecf3a92d961a4f11e281756e224a21e06883d2c302b56c07"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4120 Tinted - Sepia.cube": [
+        "arri/LookLibrary/4120 Tinted - Sepia.cube",
+        "60c48e3fff950b78f2948bcf78e430c76e5d6bc6a93cc93c0886ee5e332783e1"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/8180 80s.cube": [
+        "arri/LookLibrary/8180 80s.cube",
+        "bb0b335484e6387261371ad3a4dd647cf8d3e70c82e8cb1235319256091bb17d"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/4140 Tinted - Earth.cube": [
+        "arri/LookLibrary/4140 Tinted - Earth.cube",
+        "5dcc555ac3bc363f7b23ae4b26327ccf069b0d4bd1eacb79bfa6311956e1c122"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/2131 Beauty.cube": [
+        "arri/LookLibrary/2131 Beauty.cube",
+        "3b96119d7e3fba138c6873318be7339d5c743e5075aee14b4de3c2c69cce3886"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6220 Sommer.cube": [
+        "arri/LookLibrary/6220 Sommer.cube",
+        "004384ab6af6cdfe7c9d3c9fc9631fd012865f0afafa2d9d5d5180479d52b6c7"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6311 Pastel.cube": [
+        "arri/LookLibrary/6311 Pastel.cube",
+        "92b32598c83397939b092ef2f67ae628e920e7ef7fa5afbc4a6dbb7ff23af5ef"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6112 Warm.cube": [
+        "arri/LookLibrary/6112 Warm.cube",
+        "63dab8b3bbb90f87c1962ea1ce5501d2ae32d936e2fa2b1dc0c087597e744630"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/7121 High Contrast.cube": [
+        "arri/LookLibrary/7121 High Contrast.cube",
+        "3c8761ee6df115cee3dbb1a0b1d25725d03405230cfb2dc7408c0121b58858b6"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/1110 Black and White.cube": [
+        "arri/LookLibrary/1110 Black and White.cube",
+        "16e5ec12566ce585411e309598b56acd8a14f69727e9316d12b0556af91a8bc4"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/7130 High Key.cube": [
+        "arri/LookLibrary/7130 High Key.cube",
+        "f4d0351c16da70917967ecdf91ea84284304a0340c609549ebb4607cee45544c"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3221 Analog.cube": [
+        "arri/LookLibrary/3221 Analog.cube",
+        "99af571f030cc509ad26a3b2aacd213ef1facf092d787229b1cc19ca458adb13"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/9110 Dream.cube": [
+        "arri/LookLibrary/9110 Dream.cube",
+        "fd6b5c194d9e12c2595367e6e15ae9080f388589175921b7e25970484bb774e7"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/6420 Early Morning.cube": [
+        "arri/LookLibrary/6420 Early Morning.cube",
+        "eda49f92c6c730d4c5e2320cf17e678b5b26a89b0d2644e3564ff4c9b14460c8"
+      ],
+      "ARRI Look Library LogC3 (log-to-log)/3113 Film D.cube": [
+        "arri/LookLibrary/3113 Film D.cube",
+        "ac806c19bfa0d395446eb9715f963aa64f5045768df7c5d04e570ed12bc6ac33"
+      ]
+    }
+  },
+  {
+    "url": "https://leica-camera.com/sites/default/files/pm-28364-Leica-Pure.zip",
+    "sha": "c989359a6e0d04de81371a844856329581516ff6d8a0fd96ba85242efbe592d8",
+    "files": {
+      "Leica Pure/Leica_Pure_Rec2020_LLog_to_Rec709_Gamma24_65.cube": [
+        "llog/pure.cube",
+        "775fda1cdc3e4e4c929c096f51b0c3f6aa0629bf9ff1dcfd250f69e8691b32d3"
+      ]
+    }
+  },
+  {
+    "url": "https://leica-camera.com/sites/default/files/pm-28363-Leica-Cine.zip",
+    "sha": "7b92706701c5f25e5d23049f6c07aa264e691fd715942d4ef2d7499ecbbc64a6",
+    "files": {
+      "Leica Cine/Leica_Cine_Rec2020_LLog_to_Rec709_Gamma24_65_.cube": [
+        "llog/cine.cube",
+        "2a9145b2cc33a188dd208c62ee647c3e58e45904f319404a31344a1df07d35bb"
+      ]
+    }
+  },
+  {
+    "url": "https://leica-camera.com/sites/default/files/pm-14626-Leica-Look-Up-Tables--Legacy-.zip",
+    "sha": "d1b51f98d45cce403b26888b586af42c7ae421840ce9c768ed841228678b5863",
+    "files": {
+      "Leica SL2-S - Leica Look Up Tables (LUT)/Classic/Classic_Rec709.cube": [
+        "llog/classic.cube",
+        "129ae7c9ead6f228cdb576e526a92492d609613e7f077a66c2e07c7a73c81cea"
+      ]
+    }
+  }
+]

@@ -111,3 +111,23 @@ pub fn run(req: &serde_json::Value, rgb: &[u8], map_len: usize) -> io::Result<Ve
     }
     result
 }
+
+// Keep startup and rendering independent of network availability.
+pub fn prepare_resources() {
+    if !available() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let Ok(dir) = directory() else { return };
+        let mut cmd = Command::new(dir.join("runtime/python.exe"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let _ = cmd.current_dir(dir)
+            .args(["-I", "-B", "-X", "utf8", "vendor_assets.py"])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .status();
+    });
+}

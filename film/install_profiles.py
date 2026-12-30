@@ -19,14 +19,3 @@ for name in ("LEICA M10-R Adobe Standard.dcp",
             (destination/"calibration").mkdir(exist_ok=True, parents=True)
             shutil.copyfile(src, destination/"calibration"/name)
             break
-for pattern in ("film/llog/*.bin",
-                "film/arri/display_sdr.bin", "film/arri/look_*.bin"):
-    for src in data.glob(pattern):
-        dst = destination / src.relative_to(data)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, dst)
-
-from prepare_arri_p3 import NAME, install as install_pq
-pq = data/"film/arri/LUTs"/NAME
-if pq.is_file():
-    install_pq(pq, destination)

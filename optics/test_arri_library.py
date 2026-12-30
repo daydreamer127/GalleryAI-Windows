@@ -8,6 +8,8 @@ import numpy as np
 import torch
 from arri_assets import display_file, look_file, DISPLAYS
 from render import develop
+import vendor_assets
+import json
 
 def check_paths():
     with TemporaryDirectory() as tmp:
@@ -43,7 +45,8 @@ def check_paths():
 
 def verify(assets, source):
     root=assets/'film/arri'
-    codes=sorted(p.name[:4] for p in (root/'LookLibrary').glob('*.cube'))
+    packs=json.loads(Path(__file__).with_name('vendor.json').read_text('utf8'))
+    codes=sorted(Path(key).name[:4] for pack in packs for key,_ in pack['files'].values() if key.startswith('arri/LookLibrary/'))
     assert len(codes)==len(set(codes))==87
     h,w=21,31
     sensor=np.random.default_rng(9).integers(100,64000,(h,w,3),dtype='<u2')
@@ -64,6 +67,10 @@ def verify(assets, source):
 
 if __name__=='__main__':
     os.environ.pop('ANYCAM_ARRI_DIR',None)
-    check_paths()
+    cache=vendor_assets.CACHE
+    with TemporaryDirectory() as empty:
+        vendor_assets.CACHE=Path(empty)
+        check_paths()
+    vendor_assets.CACHE=cache
     with torch.inference_mode():
         verify(*(Path(s).resolve() for s in sys.argv[1:]))

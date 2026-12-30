@@ -4,7 +4,9 @@
 
 当前桌面架构直接调用 AnyCam，不依赖 GalleryAI 应用、Android 框架、APK、JVM 或 WebView2。早期移植和复用代码的出处、许可与署名见 [NOTICE.md](NOTICE.md)。沿用旧版数据目录，以保留收藏与配方。
 
-**v1.3.0 全量更新**　已修复 ARRI LogC3 风格无法显影的问题。Windows 全量包包含 87 个 Log-to-Log Look 和两份显示 LUT。Standard 可直接使用显示变换。请完整解压到新目录，避免混用旧版 optics。源码仓库不附带这些 LUT 或目标 DCP。
+**开发版资源管理**　Windows 集成版首次启动时在后台直接从 ARRI 官方分发站点和徕卡官网下载 87 个 LogC3 Look、两份 ARRI 显示 LUT 及 Leica Pure、Cine、Classic。无需确认，未完成时可使用其他功能。只请求固定资源，不上传照片。七份目标 DCP 仍由构建时内嵌。
+
+校验后的文件保存在 `%LOCALAPPDATA%\GuangyuPhoto\Resources`。再次启动会检查文件，已完整时无需联网，缺失或损坏时自动重试。网络或校验错误见同目录 `download.log`。手动关联的 L-Log 仍优先，其他徕卡风格需自行提供。L-Log 沿用 BT.2020 → L-Log → Rec.709 Gamma 2.4，需要源 DCP。
 
 [安装说明](RELEASE-1.3.0.md)
 

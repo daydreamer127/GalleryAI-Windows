@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-PerryLink-GPLNC-1.0
 """Exercise the actual RGB16 subprocess with local camera profiles. Run with assets, source DCP."""
 import test_transport
+from vendor_assets import leica
 import json
 import sys
 from pathlib import Path
@@ -28,8 +29,9 @@ def run(engine, look, hdr=False, srgb=False, custom=None, **settings):
 if __name__ == "__main__":
     run("arri_logc3","standard")
     run("arri_logc3","3110",srgb=True)
-    run("leica_llog","pure")
-    run("leica_llog","cine",srgb=True,custom=str(root/"film/llog/classic.bin"))
+    for style in ("pure", "cine", "classic"):
+        run("leica_llog", style)
+    run("leica_llog","cine",srgb=True,custom=str(leica(root/"film/llog","classic")))
     run("leica_m9","standard",hdr=True,enh="range")
     run("hasselblad_x2d","standard",hdr=True)
     run("oppo_x9u_master","x9u",hdr=True,kernel="1")
@@ -42,7 +44,10 @@ if __name__ == "__main__":
         for engine in ("arri_logc3", "fotufilm", "leica_llog"):
             for style in models[engine]["looks"]:
                 look = style["id"]
-                if engine == "leica_llog" and not (root/"film/llog"/(look+".bin")).exists():
-                    print("Missing local L-Log", look)
-                    continue
+                if engine == "leica_llog":
+                    try:
+                        leica(root/"film/llog",look)
+                    except ValueError:
+                        print("Missing local L-Log", look)
+                        continue
                 run(engine, look)
