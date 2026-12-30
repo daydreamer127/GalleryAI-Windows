@@ -1,6 +1,6 @@
 """Check the packaged weights and classifier. Requires Python 3 and Pillow.
 python ai/test_bundled.py GalleryAI/film photo.jpg
-On Linux set GALLERY_ORT_JAR to a Linux ONNX Runtime jar and install Java 21.
+On Linux install numpy and onnxruntime.
 """
 import base64
 import hashlib
@@ -13,15 +13,14 @@ from PIL import Image, ImageFilter
 
 root = Path(sys.argv[1]).resolve()
 image = Image.open(sys.argv[2]).convert("RGB")
-java = root / "runtime/bin/java.exe" if os.name == "nt" else "java"
-cp = os.pathsep.join(["classifier.jar", os.getenv("GALLERY_ORT_JAR", "ort.jar"), "film.jar"])
+worker = [root.parent / "media/python.exe", "-I", "-B"] if os.name=="nt" else [sys.executable]
+worker.append(Path(__file__).resolve().with_name("labels.py"))
 
 
 def run(mode, model, sha, samples, size):
     assert hashlib.sha256((root / model).read_bytes()).hexdigest() == sha
     inp = b"".join(im.resize((size, size)).tobytes() for im in samples)
-    return subprocess.check_output([java, "-Xmx512m", "-cp", cp, "ClassifierKt",
-                                    model, mode], input=inp, cwd=root, timeout=90).decode()
+    return subprocess.check_output(worker+[model,mode],input=inp,cwd=root,timeout=90).decode()
 
 
 scores = list(map(float, run("nima", "nima.onnx",

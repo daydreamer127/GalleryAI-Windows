@@ -130,9 +130,7 @@ impl Gallery {
                 self.look = j;
                 self.settings.0 =
                     serde_json::from_value(data["settings"].clone()).unwrap_or_default();
-                self.settings
-                    .0
-                    .retain(|k, v| !k.contains([';', '=', '\n']) && !v.contains([';', '\n']));
+                self.settings.validate(&self.modes[i].0, j);
             }
         }
         let mut resolve = |key: &str| {

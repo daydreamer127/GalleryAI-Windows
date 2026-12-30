@@ -1,0 +1,160 @@
+{
+  "name": "Nikon Z8",
+  "looks": [
+    {
+      "id": "standard",
+      "label": "标准",
+      "group": "优化校准"
+    },
+    {
+      "id": "neutral",
+      "label": "自然",
+      "group": "优化校准"
+    },
+    {
+      "id": "vivid",
+      "label": "鲜艳",
+      "group": "优化校准"
+    },
+    {
+      "id": "monochrome",
+      "label": "单色",
+      "group": "优化校准"
+    },
+    {
+      "id": "portrait",
+      "label": "人像",
+      "group": "优化校准"
+    },
+    {
+      "id": "landscape",
+      "label": "风景",
+      "group": "优化校准"
+    },
+    {
+      "id": "flat",
+      "label": "平面",
+      "group": "优化校准"
+    },
+    {
+      "id": "rich_tone_portrait",
+      "label": "丰富色调人像",
+      "group": "优化校准"
+    },
+    {
+      "id": "deep_tone_monochrome",
+      "label": "深色调单色",
+      "group": "优化校准"
+    },
+    {
+      "id": "flat_monochrome",
+      "label": "平面单色",
+      "group": "优化校准"
+    },
+    {
+      "id": "flexible",
+      "label": "弹性色彩",
+      "group": "优化校准"
+    },
+    {
+      "id": "dream",
+      "label": "梦幻",
+      "group": "创意"
+    },
+    {
+      "id": "morning",
+      "label": "清晨",
+      "group": "创意"
+    },
+    {
+      "id": "pop",
+      "label": "流行",
+      "group": "创意"
+    },
+    {
+      "id": "sunday",
+      "label": "星期日",
+      "group": "创意"
+    },
+    {
+      "id": "somber",
+      "label": "忧郁",
+      "group": "创意"
+    },
+    {
+      "id": "dramatic",
+      "label": "戏剧",
+      "group": "创意"
+    },
+    {
+      "id": "silence",
+      "label": "静谧",
+      "group": "创意"
+    },
+    {
+      "id": "bleach",
+      "label": "漂白",
+      "group": "创意"
+    },
+    {
+      "id": "melancholic",
+      "label": "怀旧",
+      "group": "创意"
+    },
+    {
+      "id": "pure",
+      "label": "纯净",
+      "group": "创意"
+    },
+    {
+      "id": "denim",
+      "label": "牛仔",
+      "group": "创意"
+    },
+    {
+      "id": "toy",
+      "label": "玩具相机",
+      "group": "创意"
+    },
+    {
+      "id": "sepia",
+      "label": "棕褐",
+      "group": "创意"
+    },
+    {
+      "id": "blue",
+      "label": "蓝色",
+      "group": "创意"
+    },
+    {
+      "id": "red",
+      "label": "红色",
+      "group": "创意"
+    },
+    {
+      "id": "pink",
+      "label": "粉色",
+      "group": "创意"
+    },
+    {
+      "id": "charcoal",
+      "label": "木炭",
+      "group": "创意"
+    },
+    {
+      "id": "graphite",
+      "label": "石墨",
+      "group": "创意"
+    },
+    {
+      "id": "binary",
+      "label": "二值",
+      "group": "创意"
+    },
+    {
+      "id": "carbon",
+      "label": "碳黑",
+      "group": "创意"
+    }
+  ]
+}

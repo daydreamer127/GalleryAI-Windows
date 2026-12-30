@@ -361,7 +361,7 @@ impl Gallery {
                 .background_executor()
                 .spawn(async move {
                     intelligence::review(im.clone(), url, model, key).or_else(|err| {
-                        let photo = intelligence::photo(&im).thumbnail(400, 400).into_rgb8();
+                        let photo = intelligence::thumbnail(&im, 400)?;
                         let avg = photo
                             .pixels()
                             .map(|p| {

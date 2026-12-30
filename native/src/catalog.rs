@@ -1,10 +1,4 @@
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{self, BufRead, BufReader, Write},
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use std::{collections::BTreeMap, fs, io, path::PathBuf};
 // Preserve legacy timestamps for stale-file checks, but refresh tags once for face detection.
 pub const LEGACY: u128 = 1 << 63;
 pub type Index = BTreeMap<PathBuf, (u64, u128, String)>;
@@ -70,29 +64,11 @@ pub fn classify(
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> io::Result<(Index, usize)> {
     let root = std::env::current_exe()?.with_file_name("film");
-    let mut cmd = Command::new(root.join("runtime/bin/java.exe"));
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
-        .current_dir(root)
-        .args([
-            "-Xmx256m",
-            "-cp",
-            "classifier.jar;ort.jar;film.jar",
-            "ClassifierKt",
-            "mobilenet.onnx",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().unwrap();
-    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let model = root.join("mobilenet.onnx");
     let classes: Vec<_> = include_str!("../../public/classes.txt").lines().collect();
-    let zh = serde_json::from_str(include_str!("../../src/label_zh.json"))?;
+    let zh = serde_json::from_str(include_str!("../data/label_zh.json"))?;
     let mut failed = 0;
+    let mut pending = 0;
     let result = (|| -> io::Result<()> {
         for p in paths {
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
@@ -121,18 +97,31 @@ pub fn classify(
                 continue;
             };
             let size = photo.size(0);
-            let mut buf = photo.as_bytes(0).unwrap().to_vec();
-            for px in buf.chunks_exact_mut(4) {
-                px.swap(0, 2)
-            }
-            let image =
-                image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, buf).unwrap();
-            let original = image::DynamicImage::ImageRgba8(image);
-            let face = crate::composition::face(&original.thumbnail(400, 400).to_rgb8()).is_some();
-            let rgb = original.thumbnail_exact(224, 224).to_rgb8();
-            input.write_all(&rgb)?;
-            let mut line = String::new();
-            output.read_line(&mut line)?;
+            let (w, h) = (size.width.0 as u32, size.height.0 as u32);
+            let Some(bytes) = photo.as_bytes(0) else {
+                failed += 1;
+                continue;
+            };
+            let Some(frame) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)
+                .filter(|_| w > 0 && h > 0)
+            else {
+                failed += 1;
+                continue;
+            };
+            // Resize borrowed BGRA first. Channel permutation commutes with averaging.
+            let Some(proxy) = crate::composition::preview_proxy(bytes, w, h) else {
+                failed += 1;
+                continue;
+            };
+            let face = crate::composition::face(&proxy).is_some();
+            let thumb = image::imageops::thumbnail(&frame, 224, 224);
+            let rgb = image::RgbImage::from_fn(224, 224, |x, y| {
+                let [b, g, r, _] = thumb.get_pixel(x, y).0;
+                image::Rgb([r, g, b])
+            });
+            drop(photo);
+            let line =
+                crate::inference::predict(&model, "labels", &rgb, &[]).map_err(io::Error::other)?;
             let ids: Vec<_> = line
                 .split_whitespace()
                 .filter_map(|n| n.parse::<usize>().ok())
@@ -158,14 +147,17 @@ pub fn classify(
                     },
                 ),
             );
+            pending += 1;
+            if pending == 256 {
+                save(&index)?;
+                pending = 0;
+            }
         }
         save(&index)
     })();
-    drop(input);
-    let status = child.wait()?;
-    result?;
-    if !status.success() {
-        return Err(io::Error::other("分类器运行失败"));
+    if result.is_err() && pending > 0 {
+        save(&index)?;
     }
+    result?;
     Ok((index, failed))
 }

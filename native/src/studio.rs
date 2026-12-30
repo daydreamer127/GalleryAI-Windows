@@ -44,10 +44,7 @@ impl Gallery {
             return;
         }
         let e = &self.modes[self.engine].0;
-        if !self.ordinary
-            && e != "jtl"
-            && (self.source == 0 || (e.starts_with("leica_m") && self.target == 0))
-        {
+        if !self.ordinary && e != "jtl" && self.source == 0 {
             return;
         }
         let ticket = self.studio.version;

@@ -5,7 +5,6 @@ public/runtime/
 native/target/
 native/gpui-local/
 out/
-film/film.jar
 film/*.apk
 film/tools/**/__pycache__/
 film/*.zip
@@ -35,4 +34,5 @@ __pycache__/
 # Public camera profiles contributed with redistribution permission
 !/dcp/**/*.dcp
 
-!/bundled/film/**/*.bin
+/bundled/film/anycam/hasselblad_x2d.bin
+/native/targets/

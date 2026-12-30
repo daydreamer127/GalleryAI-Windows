@@ -14,17 +14,40 @@ impl Settings {
     pub fn value(&self, key: &str) -> &str {
         self.0.get(key).map(String::as_str).unwrap_or("0")
     }
+    pub fn arri_p3(&self, engine: &str) -> bool {
+        engine == "arri_logc3" && matches!(self.value("arri_display"), "natural" | "hdr")
+    }
     pub fn hdr(&self, engine: &str) -> bool {
-        matches!(engine, "hasselblad_x2d" | "oppo_x9u_master")
+        engine == "arri_logc3" && self.value("arri_display") == "hdr"
+            || matches!(engine, "hasselblad_x2d" | "oppo_x9u_master")
             || engine == "leica_m9" && self.value("enh") == "range"
     }
-    pub fn wire(&self) -> String {
-        self.0
-            .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "kernel" | "noise" | "edge"))
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect::<Vec<_>>()
-            .join(";")
+    pub fn validate(&mut self, engine: &str, look: usize) {
+        let rows = options(engine, look);
+        self.0.retain(|key, value| {
+            let Some(row) = rows.iter().find(|r| r["k"] == key.as_str()) else {
+                return false;
+            };
+            if let Some(items) = row["items"].as_array() {
+                return items.iter().any(|pair| pair[0] == value.as_str());
+            }
+            if row["toggle"] == true {
+                return matches!(value.as_str(), "true" | "false");
+            }
+            let Ok(n) = value.parse::<f64>() else {
+                return false;
+            };
+            let lo = row["min"].as_f64().unwrap();
+            let hi = row["max"].as_f64().unwrap();
+            if !n.is_finite() || n < lo || n > hi {
+                return false;
+            }
+            if row["step"].as_f64().unwrap().fract() == 0. && n.fract() != 0. {
+                return false;
+            }
+            *value = n.to_string();
+            true
+        });
     }
     pub fn adjust(&mut self, o: &Value, by: i32) -> String {
         let key = o["k"].as_str().unwrap();
@@ -86,4 +109,41 @@ pub fn histogram(pic: &gpui::RenderImage) -> std::sync::Arc<gpui::RenderImage> {
         image::Rgba(color)
     });
     std::sync::Arc::new(gpui::RenderImage::new([image::Frame::new(graph)]))
+}
+
+#[test]
+fn reject_damaged_recipe_values() {
+    let mut settings = Settings::default();
+    for (k, v) in [
+        ("hl", "NaN"),
+        ("wbr", "1.5"),
+        ("cce", "3"),
+        ("backend", "bad"),
+        ("sh", "0.5"),
+        ("dr", "200"),
+    ] {
+        settings.0.insert(k.into(), v.into());
+    }
+    settings.validate("fuji_x100vi", 0);
+    assert_eq!(settings.0.len(), 2);
+    assert_eq!(settings.value("sh"), "0.5");
+    assert_eq!(settings.value("dr"), "200");
+}
+
+#[test]
+fn arri_display_recipe_modes() {
+    let mut s = Settings::default();
+    let engine = "arri_logc3";
+    let mode = &options(engine, 0)[0];
+    assert_eq!(mode["k"], "arri_display");
+    assert!(!s.arri_p3(engine) && !s.hdr(engine));
+    s.adjust(mode, 1);
+    s.validate(engine, 1);
+    assert!(s.arri_p3(engine) && !s.hdr(engine));
+    s.adjust(mode, 1);
+    assert!(s.arri_p3(engine) && s.hdr(engine));
+    assert!(!s.arri_p3("jtl"));
+    s.0.insert("arri_display".into(), "bad".into());
+    s.validate(engine, 0);
+    assert!(!s.arri_p3(engine) && !s.hdr(engine));
 }

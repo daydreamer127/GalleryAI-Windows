@@ -1,10 +1,10 @@
-// Compare the former Vue renderer with the native editor without bundling profiles.
+// Compare the reference DCP transform with the native editor without bundling profiles.
 // node native/check-dcp.mjs path/to/appearance.dcp
 import {execFileSync} from "node:child_process";
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join, resolve} from "node:path";
-import {applyDcp, parseDcp} from "../src/dcp.js";
+import {applyDcp, parseDcp} from "../tests/reference/dcp.mjs";
 
 if (!process.argv[2]) throw Error("Pass a DCP profile as the first argument");
 const file = resolve(process.argv[2]);

@@ -1,9 +1,5 @@
-// Local LibRaw and JVM pipes.
-use std::{
-    io::{self, Read},
-    process::{Command, Stdio},
-};
-static JVM: std::sync::Mutex<Option<std::process::Child>> = std::sync::Mutex::new(None);
+// LibRaw front end and synchronous in-process AnyCam renderer.
+use std::{io, process::Command};
 fn hide(cmd: &mut Command) {
     #[cfg(windows)]
     {
@@ -25,14 +21,18 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
     static LAST: std::sync::Mutex<Option<Entry>> = std::sync::Mutex::new(None);
     let meta = path.metadata()?;
     let stamp = meta.modified()?;
-    if cache
-        && let Some((p, m, len, t, data)) = LAST.lock().unwrap().as_ref()
-        && p == path
-        && m == mode
-        && *len == meta.len()
-        && *t == stamp
-    {
-        return Ok(data.clone());
+    if cache {
+        let mut last = LAST.lock().unwrap();
+        if let Some((p, m, len, t, data)) = last.as_ref()
+            && p == path
+            && m == mode
+            && *len == meta.len()
+            && *t == stamp
+        {
+            return Ok(data.clone());
+        }
+        // Release the previous sensor buffer before the decoder allocates the next.
+        last.take();
     }
     let mut cmd = Command::new(
         std::env::current_exe()?
@@ -41,7 +41,13 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
     );
     hide(&mut cmd);
     let out = cmd.arg(mode).stdin(fs::File::open(path)?).output()?;
-    let modern = mode == "android";
+    let modern = matches!(mode, "anycam" | "anycam-adaptive");
+    if out.status.code() == Some(8) {
+        return Err(io::Error::other(format!(
+            "RAW 校准失败 · {}",
+            String::from_utf8_lossy(&out.stderr)
+        )));
+    }
     if out.status.code() == Some(5) && out.stderr.starts_with(b"Insufficient RAM") {
         return Err(io::Error::other(
             "超高像素 RAW 可用内存不足，请关闭其他应用后重试",
@@ -68,77 +74,6 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
         })
     }
     Ok(data)
-}
-fn dispatch(
-    child: &mut std::process::Child,
-    req: &[u8],
-    pixels: &[u8],
-) -> io::Result<Result<Vec<u8>, String>> {
-    use std::io::Write;
-    let size = req.len() + pixels.len();
-    if size > 740_000_000 {
-        return Ok(Err("显影请求超过引擎容量".into()));
-    }
-    let size = size as u32;
-    let pipe = child.stdin.as_mut().unwrap();
-    pipe.write_all(&size.to_be_bytes())?;
-    pipe.write_all(req)?;
-    pipe.write_all(pixels)?;
-    pipe.flush()?;
-    let stream = child.stdout.as_mut().unwrap();
-    let mut header = [0; 4];
-    stream.read_exact(&mut header)?;
-    let n = i32::from_be_bytes(header);
-    if !(-4096..=1_500_000_000).contains(&n) || n == 0 {
-        return Err(io::Error::other("显影响应异常"));
-    }
-    let mut data = vec![0u8; n.unsigned_abs() as usize];
-    stream.read_exact(&mut data)?;
-    if n < 0 {
-        return Ok(Err(String::from_utf8_lossy(&data).into_owned()));
-    }
-    Ok(Ok(data))
-}
-fn run(req: &[u8], pixels: &[u8]) -> io::Result<Vec<u8>> {
-    let dir = std::env::current_exe()?.parent().unwrap().join("film");
-    let mut slot = JVM.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(child) = slot.as_mut() {
-        if child.try_wait()?.is_some() {
-            *slot = None
-        }
-    }
-    if slot.is_none() {
-        #[cfg(windows)]
-        let mut cmd = Command::new(dir.join("runtime/bin/java.exe"));
-        #[cfg(not(windows))]
-        let mut cmd = Command::new("java");
-        hide(&mut cmd);
-        *slot = Some(
-            cmd.current_dir(dir)
-                .args([
-                    "-Xmx8g",
-                    "-Djava.awt.headless=true",
-                    "-Dfile.encoding=UTF-8",
-                    "-jar",
-                    "film.jar",
-                    "worker",
-                ])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::inherit())
-                .spawn()?,
-        );
-    }
-    let child = slot.as_mut().unwrap();
-    match dispatch(child, req, pixels) {
-        Ok(result) => result.map_err(io::Error::other),
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            *slot = None;
-            Err(err)
-        }
-    }
 }
 use std::{
     fs,
@@ -183,8 +118,18 @@ pub fn render(
     wide: bool,
     jpeg: bool,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let arri_p3 = settings.arri_p3(e);
+    if arri_p3
+        && !std::env::current_exe()?
+            .with_file_name("optics")
+            .join("arri_p3.py")
+            .is_file()
+    {
+        return Err("请更新整套 optics 运行库后启用 ARRI P3".into());
+    }
+    let wide = wide || arri_p3;
     let finish = |image: image::DynamicImage, native: bool| {
-        let photo = if crop == Default::default() {
+        let photo = if e != "jtl" || crop == Default::default() {
             image
         } else {
             crop.apply(image)
@@ -204,18 +149,15 @@ pub fn render(
             crate::editor::Edit::default()
                 .decode_input(p)?
                 .save(temp.path())?;
-            crate::jtl::render(temp.path(), &format!("{l}/tif/tif"))?
+            crate::jtl::render(temp.path(), l, preview, settings)?
         } else if matches!(ext(p).as_str(), "avif" | "gif" | "heif" | "heic" | "bmp") {
             let temp = tempfile::Builder::new().suffix(".png").tempfile()?;
             crate::crop::oriented(p)?.save(temp.path())?;
-            crate::jtl::render(temp.path(), &format!("{l}/png/tif"))?
+            crate::jtl::render(temp.path(), l, preview, settings)?
         } else {
-            crate::jtl::render(p, &format!("{l}/{}/tif", ext(p)))?
+            crate::jtl::render(p, l, preview, settings)?
         };
-        if (preview || !jpeg) && !edit.post && !wide && crop == Default::default() {
-            return Ok(result);
-        }
-        return finish(image::load_from_memory(&result)?, false);
+        return finish(result, false);
     }
     for p in src.iter().chain(dst.iter()) {
         if !crate::profile(p) {
@@ -225,12 +167,19 @@ pub fn render(
     if src.is_none() {
         return Err("请先选择源 DCP".into());
     }
-    let (mut bias, mut headroom, mut bv) = (if raw(p) { 0f32 } else { -0.935 }, 1f32, 1500i32);
+    if !crate::optics::available() {
+        return Err("AnyCam 运行库不完整，请重新安装当前版本的 optics".into());
+    }
+    let (mut bias, mut headroom) = (if raw(p) { 0f32 } else { -0.935 }, 1f32);
+    let mut ev100 = None;
     let mut wb = [1f32; 3];
-    let raw_data;
+    let mut raw_data = None;
     let (w, h, rgb) = if raw(p) {
-        raw_data = decode_file(p, "android", true)?;
-        let b = &raw_data;
+        let mode = match settings.0.get("adaptive").map(String::as_str) {
+            Some("low" | "medium" | "high") => "anycam-adaptive",
+            _ => "anycam",
+        };
+        let b = raw_data.insert(decode_file(p, mode, true)?);
         let offset = {
             let read = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
             bias = read(24);
@@ -243,7 +192,7 @@ pub fn render(
             }
             let ev = read(32);
             if ev.is_finite() {
-                bv = ((ev as f64 + bias as f64 - 5.) * 256.).round_ties_even() as i32;
+                ev100 = Some(ev);
             }
             44
         };
@@ -254,7 +203,7 @@ pub fn render(
         let h = u32::from_le_bytes(b[8..12].try_into()?);
         (w, h, std::borrow::Cow::Borrowed(&b[offset..]))
     } else {
-        let im = crate::crop::oriented(p)?.to_rgb16();
+        let im = crate::crop::working(p, arri_p3)?.to_rgb16();
         let v = im
             .iter()
             .flat_map(|v| {
@@ -269,7 +218,11 @@ pub fn render(
             .collect::<Vec<_>>();
         (im.width(), im.height(), std::borrow::Cow::Owned(v))
     };
-    if w as u64 * h as u64 > 110000000 || rgb.len() != w as usize * h as usize * 6 {
+    if w == 0
+        || h == 0
+        || w as u64 * h as u64 > 110000000
+        || rgb.len() != w as usize * h as usize * 6
+    {
         return Err("图像尺寸异常".into());
     }
     let limit = crate::editor::SIZES[edit.size];
@@ -282,155 +235,67 @@ pub fn render(
     } else {
         (w, h, rgb)
     };
-    let mut packet = Vec::with_capacity(8192);
-    let mut field = |b: &[u8]| {
-        packet.extend((b.len() as u32).to_be_bytes());
-        packet.extend_from_slice(b)
-    };
-    let log = if e == "leica_llog" {
-        edit.logs
-            .get(l)
-            .map(|p| crate::editor::library(p))
-            .transpose()?
+    let custom = if e == "leica_llog" {
+        edit.logs.get(l)
     } else {
         None
     };
-    let imported = u8::from(log.is_some());
-    let request_p3 = u8::from(wide || hdr);
-    let options = settings.wire();
-    let noise = settings.value("noise");
-    let kernel = settings.value("kernel");
-    let edge = u8::from(settings.value("edge") == "true");
-    let want_gain = u8::from(hdr);
-
-    field(
-        format!(
-            "{e}\n{l}\n{options}\n{w},{h},{},{},{},{bias},{headroom},0,{noise},{kernel},{want_gain},{imported},1,{edge},{request_p3},{bv}",
-            wb[0], wb[1], wb[2]
-        )
-        .as_bytes(),
-    );
-    for path in [src.filter(|_| raw(p)), dst] {
-        if let Some(path) = path {
-            if fs::metadata(&path)?.len() > 32000000 {
-                return Err("DCP 超过 32 MB".into());
-            }
-            field(&fs::read(path)?)
-        } else {
-            field(&[])
-        }
-    }
-    if let Some(bytes) = log {
-        field(&bytes)
-    }
-    // The packet includes exact DCP/LUT payloads, WB, dimensions and engine parameters.
-    // Keep only one preview result. Never substitute a proxy for an export.
-    type FilmKey = (PathBuf, u64, std::time::SystemTime, Vec<u8>);
-    static LAST_FILM: std::sync::Mutex<Option<(FilmKey, std::sync::Arc<Vec<u8>>)>> =
-        std::sync::Mutex::new(None);
-    let meta = p.metadata()?;
-    let cacheable = preview && packet.len() < 8 * 1024 * 1024 && (w as u64 * h as u64) <= 6_000_000;
-    let stamp = meta.modified()?;
-    let hit = if cacheable {
-        LAST_FILM
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|((path, len, time, data), _)| {
-                path == p && *len == meta.len() && *time == stamp && *data == packet
-            })
-            .map(|(_, b)| b.clone())
+    let (dst, _target_dir) = crate::targets::resolve(e, dst)?;
+    let req = serde_json::json!({
+        "settings":settings.0, "path":std::path::absolute(p)?,
+        "w":w, "h":h, "head":headroom, "wb":wb, "bias":bias, "ev100":ev100,
+        "assets":std::env::current_exe()?.with_file_name("film").join("data"),
+        "engine":e, "look":l, "src":std::path::absolute(src.as_ref().ok_or("缺少源 DCP")?)?,
+        "dst":dst, "custom":custom, "srgb_input":!raw(p), "p3_input":arri_p3 && !raw(p), "wide":wide || hdr, "hdr":hdr
+    });
+    let map_len = if hdr {
+        (w / 2) as usize * (h / 2) as usize * 3
     } else {
-        None
+        0
     };
-    crate::job::check()?;
-    let b = if let Some(b) = hit {
-        b
-    } else {
-        let b = std::sync::Arc::new(run(&packet, &rgb)?);
-        if cacheable {
-            *LAST_FILM.lock().unwrap() =
-                Some(((p.to_owned(), meta.len(), stamp, packet.clone()), b.clone()));
-        }
-        b
-    };
-    crate::job::check()?;
+    let bytes = crate::optics::run(&req, &rgb, map_len)?;
+    let (pixels, gain) = bytes.split_at(rgb.len());
     drop(rgb);
-    drop(packet);
-    let n = w as usize * h as usize * 12;
-    if hdr {
-        let map_size = (w / 2 * h / 2 * 3) as usize;
-        if w < 2 || h < 2 || b.len() != n + 1 + map_size {
-            return Err("HDR 增益图尺寸异常".into());
-        }
-        let map =
-            image::RgbImage::from_raw(w / 2, h / 2, b[n + 1..].to_vec()).ok_or("增益图无效")?;
-        let native = b[n] == 1;
-        let (x, y, cw, ch) = crop.bounds(w, h);
-        if cw < 2 || ch < 2 {
-            return Err("HDR 裁剪尺寸过小".into());
-        }
-        // Read only the selected rectangle. Keep unedited HDR at three bytes
-        // per pixel; avoid allocating another full-sized floating-point frame.
-        let mut rgb = Vec::new();
-        let mut bytes = Vec::new();
-        let count = cw as usize * ch as usize * 3;
-        if edit.post {
-            rgb.try_reserve_exact(count)?
-        } else {
-            bytes.try_reserve_exact(count)?
-        }
-        for row in y..y + ch {
-            crate::job::check()?;
-            let pos = (row as usize * w as usize + x as usize) * 12;
-            let values = b[pos..pos + cw as usize * 12]
-                .chunks_exact(4)
-                .map(|c| f32::from_le_bytes(c.try_into().unwrap()));
-            if edit.post {
-                rgb.extend(values)
-            } else {
-                bytes.extend(values.map(|v| (v * 255.).round() as u8))
-            }
-        }
-        drop(b);
-        let map = if cw == w && ch == h {
-            map
-        } else {
-            image::RgbImage::from_fn(cw / 2, ch / 2, |i, j| {
-                *map.get_pixel((x / 2 + i).min(w / 2 - 1), (y / 2 + j).min(h / 2 - 1))
-            })
-        };
-        if !edit.post {
-            let base = image::RgbImage::from_raw(cw, ch, bytes).ok_or("HDR 底图无效")?;
-            return Ok(crate::hdr::encode_space(base, map, native, wide)?);
-        }
-        let base = image::Rgb32FImage::from_raw(cw, ch, rgb).ok_or("HDR 底图无效")?;
-        return crate::hdr::post_film(base, map, native, wide, edit);
+    drop(raw_data);
+    let (x, y, cw, ch) = crop.bounds(w, h);
+    if hdr && (cw < 2 || ch < 2) {
+        return Err("HDR 裁剪尺寸过小".into());
     }
-    if b.len() != n + usize::from(wide) {
-        return Err("显影数据长度异常".into());
-    }
-    let native = wide && b[n] == 1;
-    if edit.post && native == wide {
-        let pixels = b[..n]
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
-            .collect();
-        drop(b);
-        return finish(
-            image::DynamicImage::ImageRgb32F(
-                image::Rgb32FImage::from_raw(w, h, pixels).ok_or("浮点成片无效")?,
-            ),
-            native,
+    let mut data = Vec::new();
+    data.try_reserve_exact(cw as usize * ch as usize * 3)
+        .map_err(|_| "显影裁剪内存不足")?;
+    for row in y..y + ch {
+        crate::job::check()?;
+        let start = (row as usize * w as usize + x as usize) * 6;
+        data.extend(
+            pixels[start..start + cw as usize * 6]
+                .chunks_exact(2)
+                .map(|v| u16::from_le_bytes([v[0], v[1]])),
         );
     }
-    let pix = b[..n]
-        .chunks_exact(4)
-        .map(|a| (f32::from_le_bytes(a.try_into().unwrap()).clamp(0., 1.) * 65535.).round() as u16)
-        .collect();
-    let im = image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_raw(w, h, pix)
-        .ok_or("显影数据异常")?;
-    finish(image::DynamicImage::ImageRgb16(im), native)
+    let base = image::ImageBuffer::<image::Rgb<u16>, Vec<u16>>::from_raw(cw, ch, data)
+        .ok_or("显影尺寸异常")?;
+    if hdr {
+        let map = image::RgbImage::from_fn(cw / 2, ch / 2, |i, j| {
+            let k = (((y / 2 + j) * (w / 2) + x / 2 + i) * 3) as usize;
+            image::Rgb([gain[k], gain[k + 1], gain[k + 2]])
+        });
+        drop(bytes);
+        let im = image::DynamicImage::ImageRgb16(base);
+        let capacity = if arri_p3 { 10. } else { 5. };
+        if edit.post {
+            return crate::hdr::post_film(im.into_rgb32f(), map, true, wide, edit, capacity);
+        }
+        return Ok(crate::hdr::encode_range(
+            im.into_rgb8(),
+            map,
+            true,
+            wide,
+            capacity,
+        )?);
+    }
+    drop(bytes);
+    finish(image::DynamicImage::ImageRgb16(base), wide)
 }
 pub fn preview(path: &Path) -> Result<std::sync::Arc<gpui::RenderImage>, String> {
     preview_at(path, 1920)
@@ -469,7 +334,7 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
             let orientation = decoder.orientation()?;
 
             let (w, h) = decoder.dimensions();
-            if w as u64 * h as u64 > 110000000 {
+            if w == 0 || h == 0 || w as u64 * h as u64 > 110000000 {
                 return Err("预览超过 1.1 亿像素".into());
             }
             let photo = image::DynamicImage::from_decoder(decoder)?;

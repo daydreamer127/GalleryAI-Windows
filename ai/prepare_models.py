@@ -31,5 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
           mask, "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8")
     subprocess.run([sys.executable, Path(__file__).with_name("convert_nima.py"), src, nima], check=True)
     verify(nima, "835255e6d567852f15a46988814617e606d013dd1e661ac44a45f50f5734a337")
+    subprocess.run([sys.executable, Path(__file__).with_name("convert_gaic.py"),
+                    out / "gaic_mobilenetv2.onnx"], check=True)
     for file in (nima, mask):
         shutil.copyfile(file, out / file.name)

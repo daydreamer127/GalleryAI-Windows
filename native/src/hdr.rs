@@ -20,11 +20,21 @@ fn jpeg(rgb: &RgbImage) -> image::ImageResult<Vec<u8>> {
 pub fn encode(base: &RgbImage, gain: &RgbImage) -> image::ImageResult<Vec<u8>> {
     encode_space(base.clone(), gain.clone(), false, false)
 }
+#[cfg(test)]
 pub fn encode_space(
+    base: RgbImage,
+    gain: RgbImage,
+    native: bool,
+    wide: bool,
+) -> image::ImageResult<Vec<u8>> {
+    encode_range(base, gain, native, wide, 5.)
+}
+pub fn encode_range(
     mut base: RgbImage,
     mut gain: RgbImage,
     native: bool,
     wide: bool,
+    capacity: f32,
 ) -> image::ImageResult<Vec<u8>> {
     use image::ImageEncoder;
     let (gw, gh) = gain.dimensions();
@@ -36,7 +46,7 @@ pub fn encode_space(
     }
     if native != wide {
         let linear: [f32; 256] = std::array::from_fn(|i| crate::color::linear(i as f32 / 255.));
-        let factors: [f32; 256] = std::array::from_fn(|i| 5f32.powf(i as f32 / 255.));
+        let factors: [f32; 256] = std::array::from_fn(|i| capacity.powf(i as f32 / 255.));
         // Convert both radiances before deriving the new per-channel gain.
         for (x, y, g) in gain.enumerate_pixels_mut() {
             let mut sum = [0f32; 3];
@@ -63,8 +73,9 @@ pub fn encode_space(
                     p.0 = low.map(|v| (crate::color::encode(v) * 255.).round() as u8);
                 }
             }
-            g.0 =
-                std::array::from_fn(|c| ((high[c] / sum[c].max(1e-8)).log(5.) * 255.).round() as u8)
+            g.0 = std::array::from_fn(|c| {
+                ((high[c] / sum[c].max(1e-8)).log(capacity) * 255.).round() as u8
+            })
         }
     }
     let mut main = vec![];
@@ -73,10 +84,11 @@ pub fn encode_space(
         .set_icc_profile(crate::color::icc(wide).to_vec())
         .map_err(image::ImageError::Unsupported)?;
     encoder.encode_image(&base)?;
-    let mut second = xmp(
-        r#"hdrgm:GainMapMin="0" hdrgm:GainMapMax="2.321928095" hdrgm:Gamma="1" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="2.321928095" hdrgm:BaseRenditionIsHDR="False">"#,
-    );
-    second.extend(iso_segment(true, 2.321928));
+    let stops = capacity.log2();
+    let mut second = xmp(&format!(
+        r#"hdrgm:GainMapMin="0" hdrgm:GainMapMax="{stops}" hdrgm:Gamma="1" hdrgm:OffsetSDR="0" hdrgm:OffsetHDR="0" hdrgm:HDRCapacityMin="0" hdrgm:HDRCapacityMax="{stops}" hdrgm:BaseRenditionIsHDR="False">"#
+    ));
+    second.extend(iso_segment(true, stops));
     second.splice(0..0, [255, 216]);
     second.extend_from_slice(&jpeg(&gain)?[2..]);
     combine(main, second)
@@ -646,6 +658,7 @@ pub fn post_film(
     native: bool,
     wide: bool,
     edit: &crate::editor::Edit,
+    capacity: f32,
 ) -> crate::color::Result<Vec<u8>> {
     let mut frame = image::DynamicImage::ImageRgb32F(base);
     if edit.post {
@@ -656,7 +669,7 @@ pub fn post_film(
     let rgb = frame.into_rgb32f();
     let bytes = pack(rgb.as_raw());
     let base = RgbImage::from_raw(rgb.width(), rgb.height(), bytes).ok_or("HDR 数据异常")?;
-    Ok(encode_space(base, map, native, wide)?)
+    Ok(encode_range(base, map, native, wide, capacity)?)
 }
 fn pack(input: &[f32]) -> Vec<u8> {
     let mut data = vec![0u8; input.len()];
@@ -707,10 +720,10 @@ fn hdr_grade_preserves_gain_and_changes_base() -> crate::color::Result<()> {
     let base = image::Rgb32FImage::from_pixel(32, 32, image::Rgb([0.3; 3]));
     let gain = RgbImage::from_pixel(16, 16, image::Rgb([120; 3]));
     let mut e = crate::editor::Edit::default();
-    let before = post_film(base.clone(), gain.clone(), false, false, &e)?;
+    let before = post_film(base.clone(), gain.clone(), false, false, &e, 5.)?;
     e.post = true;
     e.values[0] = 100;
-    let after = post_film(base, gain, false, false, &e)?;
+    let after = post_film(base, gain, false, false, &e, 5.)?;
     assert!(
         image::load_from_memory(&after)?.to_rgb8()[(5, 5)][0]
             > image::load_from_memory(&before)?.to_rgb8()[(5, 5)][0]
@@ -766,4 +779,26 @@ fn odd_hdr_dimensions() {
         assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 17);
     }
     assert!(encode_space(RgbImage::new(17, 11), RgbImage::new(10, 6), true, false).is_err());
+}
+
+#[test]
+fn arri_p3_gain_capacity_roundtrip() -> crate::color::Result<()> {
+    use image::ImageDecoder;
+    for capacity in [5f32, 10.] {
+        let base = RgbImage::from_pixel(35, 25, image::Rgb([224, 118, 96]));
+        let map = RgbImage::from_pixel(17, 12, image::Rgb([255; 3]));
+        let jpeg = encode_range(base, map, true, true, capacity)?;
+        let mut dec = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&jpeg))?;
+        assert_eq!(dec.icc_profile()?.as_deref(), Some(crate::color::icc(true)));
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("hdr.jpg");
+        std::fs::write(&file, &jpeg)?;
+        let (gain, curves) = map_for(&file, Default::default())?;
+        assert_eq!(gain.dimensions(), (17, 12));
+        assert!((curves[0].capacity_max - capacity.log2()).abs() < 1e-5);
+        assert!((curves[0].apply(1., gain[(5, 4)][0]) - capacity).abs() < 1e-4);
+        let body = String::from_utf8_lossy(&jpeg);
+        assert!(body.contains(&format!("hdrgm:GainMapMax=\"{}\"", capacity.log2())));
+    }
+    Ok(())
 }

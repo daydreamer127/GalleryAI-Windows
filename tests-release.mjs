@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { missingAssets, needsDcpImport } from "./src/resources.js";
-import { unpackRGB } from "./src/samples.js";
-import { measure } from "./src/inspect.js";
+import { missingAssets, needsDcpImport } from "./tests/reference/resources.mjs";
+import { unpackRGB } from "./tests/reference/samples.mjs";
+import { measure } from "./tests/reference/inspect.mjs";
 const read = (name) => readFileSync(name, "utf8");
-const catalog = JSON.parse(read("src/film.json"));
+assert.doesNotMatch(read("build.ps1"), /JAVA_HOME|jlink|kotlinc|\.jar\b/i);
+assert.doesNotMatch(read("native/src/lut.rs"), /java\.exe|\.jar\b/i);
+assert.doesNotMatch(read("build.ps1"), /labels\.py|\.apk/i);
+assert.match(read("build.ps1"), /--verify-ai/);
+assert.doesNotMatch(read("film/install_profiles.py"), /hasselblad_x2d\.bin|urlretrieve/);
+assert.doesNotMatch(read("native/src/intelligence.rs"), /labels\.py/);
+const catalog = JSON.parse(read("native/data/film.json"));
 const available = process.argv[2]
   ? new Set(read(process.argv[2]).trim().split(/\r?\n/))
   : null;
@@ -30,14 +36,15 @@ for (const [engine, profile] of Object.entries(catalog.engines)) {
     count++;
   }
 }
+const runtime = ["optics/filter.py","optics/runtime/python.exe","optics/render.py","optics/pipeline.py","optics/runtime/python312.dll"];
 assert.deepEqual(
-  missingAssets({ engine: "leica_llog", style: "teal" }, new Set(), ["teal"]),
+  missingAssets({ engine: "leica_llog", style: "teal" }, new Set(runtime), ["teal"]),
   [],
 );
 assert.deepEqual(
   missingAssets(
-    { engine: "hasselblad_x2d", target: "custom.dcp" },
-    new Set(["film/anycam/hasselblad_x2d.bin"]),
+    { engine: "hasselblad_x2d", target: "hasselblad_x2d_adobe.dcp" },
+    new Set([...runtime,"optics/upstream/assets/x2d/hasselblad_x2d.bin"]),
     [],
   ),
   [],
@@ -82,6 +89,66 @@ assert.equal(stats.low, "25.00%");
 assert.equal(JSON.parse(read("package.json")).license, "GPL-3.0-or-later");
 assert.doesNotMatch(
   read("build.ps1"),
-  /JTL-|prepare_assets|prepare_leica|Copy-Item film\/data/i,
+  /JTL-1\.|Jiangtherapee.*\.exe|prepare_assets|prepare_leica|Copy-Item film\/data/i,
 );
 console.log(count, "styles checked. Transfer, histogram and build policy OK.");
+
+const jtl = JSON.parse(read("native/controls.json")).jtl;
+assert.equal(jtl.styles.length, catalog.engines.jtl.looks.length);
+for (const group of jtl.styles) {
+  const keys = jtl.groups[group].map(o => o.k);
+  assert.deepEqual(keys, ["auto_ev","ev","strength","shoulder","chroma","brightness","contrast","vibrance","saturation","grain","grain_iso","preview_edge"]);
+  const edge = jtl.groups[group].find(o => o.k === "preview_edge");
+  assert.deepEqual(edge.items.map(pair => pair[0]), ["512", "1024", "1600"]);
+  assert.equal(edge.d, "1600");
+  const grain = jtl.groups[group].find(o => o.k === "grain");
+  assert.deepEqual([grain.min,grain.max,grain.step],[0,140,1]);
+}
+assert.match(read("native/src/jtl.rs"), /--serve/);
+assert.doesNotMatch(read("native/src/jtl.rs"), /result\.tif/);
+assert.doesNotMatch(read("native/src/jtl.rs"), /--render-pair|PySide6|JTL-1\.3\.4/);
+assert.doesNotMatch(read("jtl/upstream.sha256"), /  (app|grade_ui|repository_star|startup_notices)\.py/);
+assert.match(read("build.ps1"), /jtl\/smoke\.py/);
+
+const controls = JSON.parse(read("native/controls.json"));
+for (const group of controls.arri_logc3.groups) {
+  const output = group.find(item => item.k === "arri_display");
+  assert.equal(output.d, "classic");
+  assert.deepEqual(output.items.map(([key]) => key), ["classic", "natural", "hdr"]);
+}
+assert.deepEqual(missingAssets({engine:"arri_logc3",style:"standard",arri_display:"natural"},new Set(runtime),[]),
+  ["film/arri/LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube"]);
+const parameters = JSON.parse(read("optics/parameters.json"));
+for (const [engine, mapping] of Object.entries(parameters)) {
+  const keys = new Set(controls[engine].groups.flat().map(o => o.k));
+  for (const key of [...Object.keys(mapping), "boost", "adaptive", "backend"]) {
+    assert.ok(keys.has(key), engine + " missing control " + key);
+  }
+}
+
+for (const name of ["build.ps1", "native/src/film.rs", "native/src/lut.rs",
+                    "native/src/intelligence.rs", "native/src/catalog.rs"]) {
+  assert.doesNotMatch(read(name), /film\.jar|film\/src\/|static JVM:/, name);
+}
+for (const [id, engine] of Object.entries(controls)) {
+  if (id === "jtl") continue;
+  for (const group of engine.groups) {
+    const backend = group.find(o => o.k === "backend");
+    assert.deepEqual(backend.items.map(([key])=>key), ["auto","cuda","cpu"], id);
+  }
+}
+
+const pkg = JSON.parse(read("package.json"));
+assert.equal(pkg.version, "1.2.0");
+assert.match(read("native/Cargo.toml"), /^version = "1\.2\.0"$/m);
+assert.doesNotMatch(read("native/controls.mjs"), /\.vue|new Function|eval\(/);
+const targets = JSON.parse(read("dcp/targets.json"));
+assert.equal(Object.keys(targets).length, 6);
+for (const [id, [file, hash]] of Object.entries(targets)) {
+  assert.ok(catalog.engines[id], id);
+  assert.ok(read("native/src/targets.rs").includes(file));
+  assert.match(hash, /^[0-9a-f]{64}$/);
+}
+assert.ok(!targets.fuji_x100vi);
+assert.ok(read("ai/prepare_models.py").includes("convert_gaic.py"));
+assert.ok(read("native/src/main.rs").includes("gaic_mobilenetv2.onnx"));

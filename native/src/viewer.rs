@@ -235,17 +235,7 @@ impl Gallery {
                 .background_executor()
                 .spawn(async move {
                     let (w, h) = (pic.size(0).width.0 as u32, pic.size(0).height.0 as u32);
-                    let long = w.max(h);
-                    let dim =
-                        |a: u32| ((a as u64 * long.min(400) as u64 / long as u64) as u32).max(1);
-                    let (sw, sh) = (dim(w), dim(h));
-                    let bytes = pic.as_bytes(0)?;
-                    let proxy = image::RgbImage::from_fn(sw, sh, |x, y| {
-                        let k = 4
-                            * ((y as usize * h as usize / sh as usize) * w as usize
-                                + x as usize * w as usize / sw as usize);
-                        image::Rgb([bytes[k + 2], bytes[k + 1], bytes[k]])
-                    });
+                    let proxy = composition::preview_proxy(pic.as_bytes(0)?, w, h)?;
                     let mut messages = vec![];
                     let mut subject = None;
                     let mut mask = vec![];
@@ -290,15 +280,15 @@ impl Gallery {
                         mask,
                         &points,
                     );
-                    intelligence::gaic(&proxy, &mut analysis);
-                    analysis.choices.truncate(3);
+                    intelligence::gaic(&proxy, &mut analysis, &points);
+                    analysis.shortlist(5);
                     if let Some(path) = &models[0] {
                         let mut samples = vec![proxy];
                         for (crop, _) in &analysis.choices {
+                            let (x, y, w, h) = crop.bounds(samples[0].width(), samples[0].height());
                             samples.push(
-                                crop.apply(image::DynamicImage::ImageRgb8(samples[0].clone()))
-                                    .into_rgb8(),
-                            )
+                                image::imageops::crop_imm(&samples[0], x, y, w, h).to_image(),
+                            );
                         }
                         let values = match intelligence::batch(path, "nima", &samples) {
                             Ok(scores) => scores
@@ -310,18 +300,11 @@ impl Gallery {
                                 vec![]
                             }
                         };
-                        if values.len() == samples.len() {
-                            analysis
-                                .model_info
-                                .push_str(&format!(" NIMA {:.2} / 10", values[0]));
-                            let values = values.into_iter().skip(1);
-                            for ((_, rating), n) in analysis.choices.iter_mut().zip(values) {
-                                *rating = (*rating as f32 * (0.8 + 0.02 * n)).round() as u32;
-                            }
-                            analysis.choices.sort_by_key(|v| std::cmp::Reverse(v.1));
-                            analysis.model_info.push_str(" · NIMA 候选重排");
+                        if !values.is_empty() {
+                            analysis.rerank_nima(&values);
                         }
                     }
+                    analysis.shortlist(3);
                     Some(analysis)
                 })
                 .await;

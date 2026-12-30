@@ -1,0 +1,64 @@
+{
+  "fuji_x100vi": {
+    "dr": "dr",
+    "hl": "highlight",
+    "sh": "shadow",
+    "c": "color",
+    "wbr": "wb-r",
+    "wbb": "wb-b",
+    "cce": "cce",
+    "fxb": "fxb"
+  },
+  "leica_m9": {
+    "contrast": "contrast",
+    "saturation": "saturation",
+    "mono": "mono",
+    "enh": "enhance",
+    "wb": "wb"
+  },
+  "leica_m10r": {
+    "contrast": "contrast",
+    "saturation": "saturation",
+    "mono": "mono",
+    "wb": "wb"
+  },
+  "leica_m240p": {
+    "contrast": "contrast",
+    "saturation": "saturation",
+    "mono": "mono",
+    "enh": "enhance",
+    "wb": "wb"
+  },
+  "hasselblad_x2d": {
+    "wbt": "wb-temp",
+    "wbn": "wb-tint",
+    "wb": "wb"
+  },
+  "oppo_x9u_master": {
+    "o_lmt": "lmt",
+    "o_lux": "lux",
+    "o_tone": "tone",
+    "o_sat": "saturation",
+    "o_warm": "warmth",
+    "o_tint": "tint"
+  },
+  "fotufilm": {
+    "f_med": "medium",
+    "f_ps": "print-stock",
+    "f_grd": "grade",
+    "f_push": "push",
+    "f_exp": "expired",
+    "f_flt": "filter",
+    "f_shu": "shutter",
+    "f_dir": "dir",
+    "f_blc": "bleach",
+    "f_vk": "viewing-kelvin",
+    "f_cpf": "camera-preflash",
+    "f_ppf": "printer-preflash",
+    "f_shd": "shadow",
+    "f_hid": "highlight",
+    "f_frm": "frame",
+    "f_lb": "light-boost",
+    "f_gs": "grain-seed"
+  }
+}

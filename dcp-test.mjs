@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { parseDcp, applyDcp } from "./src/dcp.js";
+import { parseDcp, applyDcp } from "./tests/reference/dcp.mjs";
 import assert from "node:assert/strict";
-const dir = process.argv[2] || "../app/src/main/assets/dcp";
+const dir = process.argv[2] || "dcp";
 for (const file of readdirSync(dir).filter((f) => f.endsWith(".dcp"))) {
   const bytes = Uint8Array.from(readFileSync(dir + "/" + file));
   const d = parseDcp(bytes.buffer);

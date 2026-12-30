@@ -26,5 +26,13 @@
   "LICENSE": [
     "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/LICENSE",
     "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  ],
+  "numpy": [
+    "https://files.pythonhosted.org/packages/36/fa/8c9210162ca1b88529ab76b41ba02d433fd54fecaf6feb70ef9f124683f1/numpy-2.2.6-cp312-cp312-win_amd64.whl",
+    "c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2"
+  ],
+  "onnxruntime": [
+    "https://files.pythonhosted.org/packages/5d/54/7139d463bb0a312890c9a5db87d7815d4a8cce9e6f5f28d04f0b55fcb160/onnxruntime-1.22.1-cp312-cp312-win_amd64.whl",
+    "6a64291d57ea966a245f749eb970f4fa05a64d26672e05a83fdb5db6b7d62f87"
   ]
 }

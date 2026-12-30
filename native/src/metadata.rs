@@ -188,7 +188,7 @@ fn normalized(s: &str) -> String {
         .flat_map(char::to_lowercase)
         .collect()
 }
-fn unique_profile(profiles: &[PathBuf], keys: &[String], lens: &str) -> Option<usize> {
+fn matching_profiles(profiles: &[PathBuf], keys: &[String], lens: &str) -> Vec<usize> {
     let mut matches = vec![];
     for (i, p) in profiles.iter().enumerate() {
         let Some(model) = profile_model(p) else {
@@ -206,13 +206,17 @@ fn unique_profile(profiles: &[PathBuf], keys: &[String], lens: &str) -> Option<u
                 .is_some_and(|s| normalized(&s.to_string_lossy()).contains(lens))
         })
     }
+    matches
+}
+fn unique_profile(profiles: &[PathBuf], keys: &[String], lens: &str) -> Option<usize> {
+    let matches = matching_profiles(profiles, keys, lens);
     if matches.len() == 1 {
         Some(matches[0] + 1)
     } else {
         None
     }
 }
-pub fn match_dcp(path: &Path, profiles: &[PathBuf]) -> Option<usize> {
+fn camera_keys(path: &Path) -> Option<(Vec<String>, String)> {
     let info = exif::Reader::new()
         .read_from_container(&mut BufReader::new(fs::File::open(path).ok()?))
         .ok()?;
@@ -232,7 +236,47 @@ pub fn match_dcp(path: &Path, profiles: &[PathBuf]) -> Option<usize> {
         keys.push(format!("{make}{model}"));
         keys.push(model)
     }
-    unique_profile(profiles, &keys, &get(exif::Tag::LensModel))
+    Some((keys, get(exif::Tag::LensModel)))
+}
+pub fn match_dcp(path: &Path, profiles: &[PathBuf], discover: bool) -> Option<PathBuf> {
+    let (keys, lens) = camera_keys(path)?;
+    if let Some(i) = unique_profile(profiles, &keys, &lens) {
+        return Some(profiles[i - 1].clone());
+    }
+    if !discover || matching_profiles(profiles, &keys, "").len() > 1 {
+        return None;
+    }
+    let user = std::env::var_os("ANYCAM_ADOBE_DIR").map(PathBuf::from);
+    let system = std::env::var_os("ProgramData")
+        .map(|p| PathBuf::from(p).join("Adobe/CameraRaw/CameraProfiles/Adobe Standard"));
+    discover_profile(&keys, &lens, [user, system].into_iter().flatten())
+}
+fn discover_profile(
+    keys: &[String],
+    lens: &str,
+    roots: impl Iterator<Item = PathBuf>,
+) -> Option<PathBuf> {
+    for root in roots {
+        if !root.is_absolute() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(root) else {
+            continue;
+        };
+        let files: Vec<_> = entries
+            .flatten()
+            .map(|f| f.path())
+            .filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("dcp")) && p.is_file())
+            .collect();
+        let ids = matching_profiles(&files, keys, lens);
+        if ids.len() > 1 {
+            return None;
+        }
+        if let Some(&i) = ids.first() {
+            return Some(files[i].clone());
+        }
+    }
+    None
 }
 #[test]
 fn dcp_match_refuses_ambiguous_bodies() {
@@ -247,6 +291,10 @@ fn dcp_match_refuses_ambiguous_bodies() {
     fs::write(&f, data).unwrap();
     let keys = [normalized("X2D-II")];
     assert_eq!(unique_profile(&[f.clone()], &keys, ""), Some(1));
+    let roots = || std::iter::once(dir.path().to_path_buf());
+    assert_eq!(discover_profile(&keys, "", roots()), Some(f.clone()));
+    fs::copy(&f, dir.path().join("duplicate.DCP")).unwrap();
+    assert_eq!(discover_profile(&keys, "", roots()), None);
     assert_eq!(unique_profile(&[f.clone(), f], &keys, ""), None);
 }
 

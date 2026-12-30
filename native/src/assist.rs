@@ -156,25 +156,38 @@ impl super::Gallery {
                 let epoch = self.assist.epoch;
                 self.assist.busy = true;
                 cx.spawn(async move |this, cx| {
-                    let result =
-                        cx.background_executor()
-                            .spawn(async move {
-                                let im = intelligence::photo(&pic).thumbnail(320, 320).to_rgb8();
-                                super::lut::rank(&im, &files, model.as_deref(), subject.as_deref())
-                                    .unwrap_or_else(|| {
-                                        let (items, _) = recommend(im, files, model, skin);
-                                        super::lut::Ranking {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let im = match intelligence::thumbnail(&pic, 320) {
+                                Ok(frame) => frame,
+                                Err(message) => {
+                                    return super::lut::Ranking {
+                                        message,
+                                        ..Default::default()
+                                    };
+                                }
+                            };
+                            super::lut::rank(
+                                &im,
+                                &files,
+                                model.as_deref(),
+                                subject.as_deref(),
+                                skin,
+                            )
+                            .unwrap_or_else(|| {
+                                let (items, _) = recommend(im, files, model, skin);
+                                super::lut::Ranking {
                                     rows: items
                                         .into_iter()
                                         .map(|(p, v)| (p, v, String::new()))
                                         .collect(),
-                                    message: "推荐引擎不可用，已使用基础评分，请检查 film/lut.jar"
-                                        .into(),
+                                    message: "当前预览不可用，已使用基础评分".into(),
                                     scene: String::new(),
                                 }
-                                    })
                             })
-                            .await;
+                        })
+                        .await;
                     let _ = this.update(cx, |s, cx| {
                         s.assist.busy = false;
                         if s.generation == generation && s.assist.epoch == epoch {

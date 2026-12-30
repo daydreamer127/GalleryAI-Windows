@@ -70,44 +70,75 @@ impl Grid {
         })
     }
     pub fn cube(path: &Path) -> Result<Self> {
-        if fs::metadata(path)?.len() > 16 << 20 {
+        use std::io::Read;
+        let mut input = String::new();
+        fs::File::open(path)?
+            .take((16 << 20) + 1)
+            .read_to_string(&mut input)?;
+        if input.len() > 16 << 20 {
             return Err("Cube 超过 16 MB".into());
         }
+        Self::parse_cube(&input)
+    }
+
+    fn parse_cube(text: &str) -> Result<Self> {
         let mut size = 0usize;
         let mut values = Vec::new();
-        for row in fs::read_to_string(path)?.lines() {
-            let mut parts = row.split('#').next().unwrap().split_whitespace();
-            match parts.next() {
-                None | Some("TITLE") => continue,
-                Some("LUT_3D_SIZE") if size == 0 => {
-                    size = parts.next().ok_or("缺少尺寸")?.parse()?;
-                    if !(2..=65).contains(&size) {
-                        return Err("仅支持 2–65 阶".into());
+        for row in text.trim_start_matches('\u{feff}').lines() {
+            if row.trim_start().starts_with(',') {
+                return Err("Cube 缺少红色通道".into());
+            }
+            let mut parts = row
+                .split('#')
+                .next()
+                .unwrap()
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty());
+            let Some(key) = parts.next() else { continue };
+            if key.eq_ignore_ascii_case("TITLE") {
+                continue;
+            }
+            if key.eq_ignore_ascii_case("LUT_3D_SIZE") {
+                if size != 0 {
+                    return Err("Cube 尺寸重复".into());
+                }
+                size = parts.next().ok_or("缺少尺寸")?.parse()?;
+                if !(2..=129).contains(&size) || parts.next().is_some() {
+                    return Err("仅支持 2–129 阶".into());
+                }
+                values.reserve((size.pow(3) * 3).min(text.len() / 2));
+                continue;
+            }
+            if key.eq_ignore_ascii_case("DOMAIN_MIN") || key.eq_ignore_ascii_case("DOMAIN_MAX") {
+                let bound = if key.eq_ignore_ascii_case("DOMAIN_MIN") {
+                    0.
+                } else {
+                    1.
+                };
+                for _ in 0..3 {
+                    if parts.next().and_then(|s| s.parse::<f32>().ok()) != Some(bound) {
+                        return Err("只支持 0–1 域".into());
                     }
                 }
-                Some(key) => {
-                    let v = std::iter::once(key).chain(parts).collect::<Vec<_>>();
-                    if key.starts_with("DOMAIN_") {
-                        let expected = match key {
-                            "DOMAIN_MIN" => 0.,
-                            "DOMAIN_MAX" => 1.,
-                            _ => return Err("域无效".into()),
-                        };
-                        if v.len() != 4 || v[1..].iter().any(|s| s.parse::<f32>() != Ok(expected)) {
-                            return Err("只支持 0–1 域".into());
-                        }
-                    } else {
-                        if v.len() != 3 || values.len() >= size.pow(3) * 3 {
-                            return Err("Cube 数据不符".into());
-                        }
-                        for s in v {
-                            let f: f32 = s.parse()?;
-                            if !f.is_finite() {
-                                return Err("非有限数".into());
-                            }
-                            values.push(f)
-                        }
-                    }
+                if parts.next().is_some() {
+                    return Err("域无效".into());
+                }
+                continue;
+            }
+            if values.len() >= size.pow(3) * 3 {
+                return Err("Cube 数据不符".into());
+            }
+            let mut channels = std::iter::once(key).chain(parts);
+            for _ in 0..3 {
+                let n = channels.next().ok_or("Cube 缺少通道")?.parse::<f32>()?;
+                if !n.is_finite() {
+                    return Err("非有限数".into());
+                }
+                values.push(n);
+            }
+            if let Some(alpha) = channels.next() {
+                if !alpha.parse::<f32>()?.is_finite() || channels.next().is_some() {
+                    return Err("Cube 通道错误".into());
                 }
             }
         }
@@ -118,6 +149,39 @@ impl Grid {
             dims: [size; 3],
             values,
         })
+    }
+
+    // Red varies fastest. Match Lut3D's R, G, B interpolation order.
+    #[cfg(test)]
+    pub fn recommendation_grid(&self) -> Vec<u8> {
+        let n = self.dims[0];
+        let mut bytes = Vec::with_capacity(33 * 33 * 33 * 12);
+        let axis = |i: usize| {
+            let p = i as f32 * (n - 1) as f32 / 32.;
+            let j = p as usize;
+            (j, (j + 1).min(n - 1), p.fract())
+        };
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        for b in 0..33 {
+            let (z0, z1, tz) = axis(b);
+            for g in 0..33 {
+                let (y0, y1, ty) = axis(g);
+                for r in 0..33 {
+                    let (x0, x1, tx) = axis(r);
+                    for c in 0..3 {
+                        let v = |z, y, x: usize| self.values[((z * n + y) * n + x) * 3 + c];
+                        let row = |z, y| mix(v(z, y, x0), v(z, y, x1), tx);
+                        let plane = |z| mix(row(z, y0), row(z, y1), ty);
+                        let f = mix(plane(z0), plane(z1), tz);
+                        if !f.is_finite() {
+                            return Vec::new();
+                        }
+                        bytes.extend_from_slice(&f.to_le_bytes());
+                    }
+                }
+            }
+        }
+        bytes
     }
     pub fn llog(&self) -> Vec<u8> {
         let mut bytes = b"ARRILUT\0".to_vec();
@@ -309,7 +373,7 @@ impl Profile {
 }
 
 // D65 Lab and CIEDE2000, adapted from GalleryAI LutProfiler.kt.
-fn lab(rgb: Rgb) -> Rgb {
+pub(crate) fn lab(rgb: Rgb) -> Rgb {
     let [r, g, b] = rgb.map(linear);
     let f = |v: f32| {
         if v > 0.00885645 {
@@ -323,7 +387,7 @@ fn lab(rgb: Rgb) -> Rgb {
     let z = f((0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883);
     [116. * y - 16., 500. * (x - y), 200. * (y - z)]
 }
-fn de00([l, a, b]: Rgb, [m, u, v]: Rgb) -> f32 {
+pub(crate) fn de00([l, a, b]: Rgb, [m, u, v]: Rgb) -> f32 {
     let k = |c: f32| {
         let p = c.powi(7);
         (p / (p + 6103515625.)).sqrt()
@@ -391,4 +455,33 @@ pub fn convert(v: Rgb, from_p3: bool, to_p3: bool) -> Rgb {
         -0.04206 * r + 1.04206 * g,
         -0.01964 * r - 0.07865 * g + 1.09829 * b,
     ]
+}
+
+#[test]
+fn recommendation_matches_editor() {
+    let mut text = String::from("\u{feff}lut_3d_size 2 # mixed separators\n");
+    for b in 0..2 {
+        for g in 0..2 {
+            for r in 0..2 {
+                text.push_str(&format!("+{r}, {g}\t{b} 1\n"));
+            }
+        }
+    }
+    let grid = Grid::parse_cube(&text).unwrap();
+    let data = grid.recommendation_grid();
+    assert_eq!(data.len(), 33 * 33 * 33 * 12);
+    for (i, p) in data.chunks_exact(12).enumerate() {
+        let rgb = [i % 33, i / 33 % 33, i / 1089].map(|x| x as f32 / 32.);
+        let out = grid.grade(rgb, 1., false);
+        for c in 0..3 {
+            assert_eq!(
+                f32::from_le_bytes(p[c * 4..c * 4 + 4].try_into().unwrap()),
+                out[c]
+            );
+        }
+    }
+    for bad in ["NaN", "inf", "1 1 2", ""] {
+        assert!(Grid::parse_cube(&text.replacen("+0", bad, 1)).is_err());
+    }
+    assert!(Grid::parse_cube(&format!("DOMAIN_MAX 1 0 1\n{text}")).is_err());
 }

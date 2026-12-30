@@ -1,0 +1,60 @@
+clean_natural	通透自然	GENERAL	几乎不改色，只把影调归整一遍
+warm_portrait	暖调人像	PORTRAIT	肤色向暖橘微推，暗部留细节
+soft_portrait_low	奶油柔调	PORTRAIT	低对比高光柔化，适合逆光柔光人像
+vivid_landscape	风光锐彩	LANDSCAPE	蓝绿分离 + 增艳，天与植被分层
+golden_hour	黄金时刻	LANDSCAPE	全局暖偏 + 高光染金，强化黄昏氛围
+film_cool_street	冷调胶片	STREET	冷阴影 + 高光滚降，街拍胶片感
+food_bright	明快食物	GENERAL	中段提亮 + 暖色加强，餐桌画面通透
+night_lift	夜行提亮	GENERAL	抬升暗部、保住色彩，夜景不再糊成一团
+noir_contrast	高反差	MINIMAL	去饱和 + 强对比，建筑与极简
+arch_clean	建筑洁净	ARCHITECTURE	白平衡归一 + 高光压平，线条干净
+mono_contrast	黑白	GENERAL	黑白源专用，可放心套
+muted_cool	低饱和冷调	LANDSCAPE	中间调偏青冷，压低杂色
+portra400_portrait	波塔人像	PORTRAIT	胶片人像标杆，肤色温润不艳
+kodak_gold200_daily	柯达金200	GENERAL	日常暖调胶片，高光柔和
+cinestill_800t_night	电影800T夜色	STREET	钨光夜色电影感，冷暖平衡
+kodak_5207_cine	柯达5207电影	GENERAL	电影叙事底色，层次为先
+fuji_astia_soft	富士柔彩	PORTRAIT	富士柔和低饱和，肤色干净
+fuji_acros_mono	富士黑白ACROS	GENERAL	经典冷调黑白，层次细腻
+leica_teal_street	徕卡青橙	STREET	青橙分离街拍，氛围浓郁
+leica_eternal_air	徕卡空气感	LANDSCAPE	高通透空气感，层次分明
+hasselblad_blue_land	哈苏蓝	LANDSCAPE	风光哈苏蓝，静谧高级
+leica_vivid_pop	徕卡鲜锐	LANDSCAPE	鲜锐增艳，风光通用
+dji_clear_fresh	清透像	GENERAL	DJI清透通透，轻修正
+kodak_std_classic	柯达标准彩	GENERAL	柯达标准彩，均衡日常
+cinestill_50d_day	日光电影50D	GENERAL	日光电影胶片，暖中带柔
+kodak_5219_tungsten	钨光电影5219	STREET	钨光暖调胶片，夜色温润
+fuji_nn_natural	富士自然	GENERAL	富士自然底，绿意含蓄
+leica_chrome_doc	徕卡纪实	STREET	纪实灰调，克制耐看
+leica_silver_mono	灰调	GENERAL	灰阶压缩的褪色平调，保留约八成彩度
+leica_nat_true	徕卡自然	GENERAL	稳妥自然，轻降饱和
+gr_posi_street	理光正片	STREET	GR正片，街拍浓郁
+gr_nega_street	理光负片	STREET	GR负片，街拍柔和
+gr_cinema_green	GR影调绿	LANDSCAPE	电影绿，草木森系
+sigma_classic_yellow	经典暖黄	LANDSCAPE	经典黄调，暖阳秋色
+olympus_vv_pop	奥巴鲜艳	GENERAL	奥巴鲜活，暖调增艳
+dji_natural_gold	自然金	GENERAL	自然暖金，日常温和
+fuji_eterna_cine	富士ETERNA	GENERAL	电影胶片，青灰柔和
+fuji_velvia_vivid	富士艳彩	LANDSCAPE	正片艳彩，风光浓郁
+fuji_provia_doc	富士正片	STREET	中性纪实，肤色自然
+fuji_reala_ace	富士柔正片	GENERAL	柔正片，清淡耐看
+fuji_classic_chrome	富士经典正片	GENERAL	经典正片，暗部沉稳
+leica_cine	徕卡电影	STREET	电影灰调，低饱和
+leica_pure	徕卡纯净	GENERAL	纯净低饱和，极简
+leica_bleach_movie	徕卡漂白	LANDSCAPE	漂白效果，电影冷调
+leica_bw_nat	徕卡自然黑白	GENERAL	自然黑白，灰阶中性
+sigma_teal_orange	适马青橙	STREET	青橙分离，电影街拍
+sigma_forest_green	森林绿	LANDSCAPE	森系增艳，草木浓郁
+sigma_warm_gold	适马暖金	GENERAL	暖金调，午后阳光
+sigma_powder_blue	粉蓝	LANDSCAPE	粉蓝清新，通透
+dji_cine_gold	电影金	STREET	电影金调，夜色温润
+dji_cool_roll	冷调卷	LANDSCAPE	冷调青绿，清冷
+dji_classic_german	典德味	STREET	德味浓郁，暗部厚
+dji_cream	奶油像	PORTRAIT	奶油柔调，人像友好
+dji_warm_roll	暖调卷	GENERAL	暖调胶片，柔和
+hz_film_one	电影一号	GENERAL	胶片感，反差适中
+hz_vintage	复古胶片	STREET	复古暖调，旧时光
+hz_morandi	莫兰迪	GENERAL	莫兰迪灰调，高级低饱和
+vintage_blues	复古蓝调	LANDSCAPE	复古蓝，冷调质感
+sony_fl_street	索尼FL街拍	STREET	FL 滤镜，青绿街拍
+fuji_nc_soft	富士NC柔调	GENERAL	NC 负片柔调，人像温润

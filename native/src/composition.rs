@@ -1,5 +1,28 @@
+#[path = "anchors.rs"]
+mod anchors;
+#[path = "bright_spots.rs"]
+mod bright_spots;
+#[path = "gaze.rs"]
+mod gaze;
 use crate::crop::{Crop, RATIOS};
 use image::RgbImage;
+// Suppress small score differences and limit uplift for unsafe compositions.
+pub fn model_gain(delta: f32, scale: f32, max: f32, rating: u32) -> f32 {
+    let signal = (delta.abs() - 0.04).max(0.) * delta.signum();
+    let gain = (signal * scale).clamp(-max, max);
+    if gain > 0. {
+        gain * (rating as f32 / 50.).min(1.)
+    } else {
+        gain
+    }
+}
+#[test]
+fn model_cannot_rescue_a_cut_subject() {
+    assert_eq!(model_gain(4., 5., 10., 0), 0.);
+    assert_eq!(model_gain(0.03, 5., 10., 80), 0.);
+    assert_eq!(model_gain(3., 5., 10., 90), 10.);
+    assert_eq!(model_gain(-3., 5., 10., 90), -10.);
+}
 pub fn face(small: &RgbImage) -> Option<(f32, f32)> {
     faces(small).first().map(|&(x, y, _)| (x, y))
 }
@@ -104,7 +127,7 @@ impl Analysis {
         mask: Vec<u8>,
     ) -> Self {
         let mut a = Self::candidates(proxy, subject, model_info, mask, &[]);
-        a.choices.truncate(3);
+        a.shortlist(3);
         a
     }
     pub fn candidates(
@@ -169,6 +192,11 @@ impl Analysis {
             portrait: face.is_some(),
             choices: vec![],
         };
+        // Reject new cuts before the expensive 72x72 image analysis.
+        let protection = Protection::new(&analysis.mask, &analysis.faces, w, h);
+        let head = gaze::direction(&analysis.faces, points, w, h);
+        let eligible =
+            |bounds| bounds == (0, 0, w, h) || (safe(bounds, points) && protection.accepts(bounds));
         let mut ranked = vec![];
         for ratio in 0..RATIOS.len() {
             let mut best = (-100., Crop::default(), 0);
@@ -195,13 +223,13 @@ impl Analysis {
                     );
                     for dx in [0., -1. / 6., 1. / 6.] {
                         c.x = offset(focus.0 * w as f32 + cw as f32 * (dx - 0.5), w - cw);
-                        if c.bounds(w, h) != (0, 0, w, h) && !safe(c.bounds(w, h), points)
-                            || !seen.insert(c.bounds(w, h))
-                        {
+                        let bounds = c.bounds(w, h);
+                        if !seen.insert(bounds) || !eligible(bounds) {
                             continue;
                         }
                         let rating = analysis.score(c);
-                        let rank = rating as f32 - 8. * (1. - (cw * ch) as f32 / (w * h) as f32);
+                        let rank = rating as f32 + gaze::bonus(head, bounds.0, bounds.2)
+                            - 8. * (1. - (cw * ch) as f32 / (w * h) as f32);
                         if rank > best.0 {
                             best = (rank, c, rating)
                         }
@@ -226,12 +254,12 @@ impl Analysis {
                         zoom: (center.zoom as i32 + dz * step).clamp(0, 55) as u32,
                     };
                     let bounds = c.bounds(w, h);
-                    if !safe(bounds, points) || !seen.insert(bounds) {
+                    if !seen.insert(bounds) || !eligible(bounds) {
                         continue;
                     }
                     let rating = analysis.score(c);
-                    let rank =
-                        rating as f32 - 8. * (1. - (bounds.2 * bounds.3) as f32 / (w * h) as f32);
+                    let rank = rating as f32 + gaze::bonus(head, bounds.0, bounds.2)
+                        - 8. * (1. - (bounds.2 * bounds.3) as f32 / (w * h) as f32);
                     if rank > best.0 {
                         best = (rank, c, rating)
                     }
@@ -244,6 +272,52 @@ impl Analysis {
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
         analysis.choices = ranked.into_iter().map(|(_, c, r)| (c, r)).collect();
         analysis
+    }
+    pub fn add_anchors(&mut self, points: &[(usize, f32, f32)]) {
+        let (w, h) = self.image.dimensions();
+        let protection = Protection::new(&self.mask, &self.faces, w, h);
+        let mut seen: std::collections::HashSet<_> =
+            self.choices.iter().map(|(c, _)| c.bounds(w, h)).collect();
+        for c in anchors::grid(w, h) {
+            let rect = c.bounds(w, h);
+            if seen.insert(rect) && safe(rect, points) && protection.accepts(rect) {
+                self.choices.push((c, self.score(c)));
+            }
+        }
+    }
+
+    pub fn shortlist(&mut self, limit: usize) {
+        let (w, h) = self.image.dimensions();
+        let rank = |&(c, score): &(Crop, u32)| {
+            let (_, _, cw, ch) = c.bounds(w, h);
+            score as f32 - 8. * (1. - (cw * ch) as f32 / (w * h) as f32)
+        };
+        self.choices.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
+        let mut kept = Vec::new();
+        self.choices.retain(|(c, _)| {
+            let bounds = c.bounds(w, h);
+            if kept.len() >= limit || kept.iter().any(|&old| similar(old, bounds)) {
+                return false;
+            }
+            kept.push(bounds);
+            true
+        });
+    }
+
+    pub fn rerank_nima(&mut self, scores: &[f32]) {
+        if scores.len() != self.choices.len() + 1
+            || !scores.iter().all(|v| (1.0..=10.0).contains(v))
+        {
+            self.model_info.push_str(" · NIMA 评分无效");
+            return;
+        }
+        // Relative aesthetic gain avoids penalizing every crop of a dark scene.
+        for ((_, rating), value) in self.choices.iter_mut().zip(&scores[1..]) {
+            let delta = model_gain(value - scores[0], 5., 10., *rating);
+            *rating = (*rating as f32 + delta).round().clamp(0., 100.) as u32;
+        }
+        self.model_info
+            .push_str(&format!(" · NIMA {:.2} / 10 · 候选重排", scores[0]));
     }
     pub fn score(&self, c: Crop) -> u32 {
         self.metrics(c).score
@@ -317,22 +391,12 @@ impl Analysis {
             })
             .unwrap();
         let threshold = (median + 50).max(190) as f32;
-        let (mut bright, mut ring) = (0, 0);
+        let spots = bright_spots::fraction(&gray, threshold);
         let mut horizon = [0f32; 72];
         for j in 1..71 {
             for i in 1..71 {
                 let k = j * 72 + i;
                 let g = (gray[k + 1] - gray[k - 1]).abs() + (gray[k + 72] - gray[k - 72]).abs();
-                if i.min(j).min(71 - i).min(71 - j) < 9 {
-                    ring += 1;
-                    if gray[k] >= threshold
-                        && (4. * gray[k] - gray[k + 1] - gray[k - 1] - gray[k + 72] - gray[k - 72])
-                            .abs()
-                            < 12.
-                    {
-                        bright += 1
-                    }
-                }
                 let dx = gray[k + 1] - gray[k - 1];
                 let dy = gray[k + 72] - gray[k - 72];
                 let sx = 2. * dx + gray[k + 73] + gray[k - 71] - gray[k + 71] - gray[k - 73];
@@ -372,7 +436,7 @@ impl Analysis {
         } else {
             0.
         };
-        let boundary = 1. - border / energy.max(1.);
+        let boundary = (1. - border / energy.max(1.)) * (1. - (2. * spots).min(0.5));
         let exposure = 1. - clip / 5184.;
         let detail = (energy / (5184. * 35.)).min(1.);
         // Android CompositionRules: tonal structure, horizon, golden ratio and subject retention.
@@ -460,7 +524,6 @@ impl Analysis {
             })
             .fold(1f32, f32::min);
         let retain = (1. - lost / total.max(1.)).powi(3) * face_safe;
-        let spots = bright as f32 / ring as f32;
         let peak = (0..18)
             .max_by(|&i, &j| mass[i].total_cmp(&mass[j]))
             .unwrap();
@@ -472,24 +535,25 @@ impl Analysis {
         };
         let depth = depth(bands);
         let harmony = harmony(hue);
-        let score = (100.
-            * safe
-            * retain
-            * (1. - 0.35 * spots)
-            * (0.1 * lines
-                + 0.07 * depth
-                + 0.06 * harmony
-                + 0.77
-                    * (placement * 0.15
-                        + golden * 0.09
-                        + balance * 0.14
-                        + isolation * 0.08
-                        + boundary * 0.11
-                        + exposure * 0.11
-                        + detail * 0.12
-                        + tonal * 0.12
-                        + level * 0.08)))
-            .round() as u32;
+        // A portrait rewards breathing room and subject separation. A landscape
+        // gives more weight to the horizon, depth, and leading lines.
+        let framing = placement * 0.36 + golden * 0.22 + balance * 0.42;
+        let clarity = exposure * 0.30 + detail * 0.34 + tonal * 0.36;
+        let subject = boundary * 0.55 + isolation * 0.45;
+        let structure = lines * 0.4 + depth * 0.28 + level * 0.32;
+        let weights = if self.portrait {
+            [0.33, 0.23, 0.31, 0.08, 0.05]
+        } else if self.subject {
+            [0.30, 0.24, 0.22, 0.17, 0.07]
+        } else {
+            [0.26, 0.28, 0.09, 0.29, 0.08]
+        };
+        let quality = weights
+            .into_iter()
+            .zip([framing, clarity, subject, structure, harmony])
+            .map(|(a, b)| a * b)
+            .sum::<f32>();
+        let score = (100. * safe * retain * quality).round().clamp(0., 100.) as u32;
         let m = Metrics {
             score,
             lines,
@@ -675,4 +739,109 @@ fn pose_edges() {
     assert!(!safe((10, 0, 50, 50), &[(0, 5., 23.)]));
     assert!(!safe((10, 0, 50, 50), &[(7, 11., 23.)]));
     assert!(safe((10, 0, 50, 50), &[(7, 30., 23.)]));
+}
+
+type Bounds = (u32, u32, u32, u32);
+fn similar((x, y, w, h): Bounds, (u, v, a, b): Bounds) -> bool {
+    let overlap = ((x + w).min(u + a).saturating_sub(x.max(u)) as u64)
+        * ((y + h).min(v + b).saturating_sub(y.max(v)) as u64);
+    let union = w as u64 * h as u64 + a as u64 * b as u64 - overlap;
+    overlap * 100 >= union * 90
+}
+
+// Summed area table of confident foreground on the refined U²-Net grid.
+struct Protection {
+    sum: Vec<u32>,
+    frame: Bounds,
+    size: (u32, u32),
+}
+impl Protection {
+    fn new(mask: &[u8], faces: &[(f32, f32, f32)], w: u32, h: u32) -> Self {
+        let mut sum = vec![0; 81 * 81];
+        if mask.len() == 6400 {
+            for (i, &m) in mask.iter().enumerate() {
+                let p = (i / 80 + 1) * 81 + i % 80 + 1;
+                sum[p] = sum[p - 1] + sum[p - 81] - sum[p - 82] + u32::from(m.saturating_sub(7));
+            }
+        }
+        let (mut left, mut top, mut right, mut bottom) = (w, h, 0, 0);
+        for &(u, v, size) in faces {
+            let pad = size * 0.55;
+            left = left.min((u * w as f32 - pad) as u32);
+            top = top.min((v * h as f32 - pad) as u32);
+            right = right.max((u * w as f32 + pad).ceil() as u32);
+            bottom = bottom.max((v * h as f32 + pad).ceil() as u32);
+        }
+        Self {
+            sum,
+            frame: (left, top, right.min(w), bottom.min(h)),
+            size: (w, h),
+        }
+    }
+    fn accepts(&self, (x, y, w, h): Bounds) -> bool {
+        let (l, t, r, b) = self.frame;
+        if x > l || y > t || x + w < r || y + h < b {
+            return false;
+        }
+        let (iw, ih) = self.size;
+        let at = |u, v| self.sum[(((v * 80 + ih / 2) / ih) * 81 + (u * 80 + iw / 2) / iw) as usize];
+        let kept = at(x + w, y + h) + at(x, y) - at(x + w, y) - at(x, y + h);
+        kept * 100 >= self.sum[81 * 81 - 1] * 85
+    }
+}
+
+#[test]
+fn protects_groups_and_existing_edges() {
+    let guard = Protection::new(&[], &[(0.03, 0.5, 20.), (0.8, 0.5, 20.)], 200, 100);
+    assert!(guard.accepts((0, 20, 180, 60)));
+    assert!(!guard.accepts((1, 20, 180, 60)));
+    assert!(!guard.accepts((0, 20, 165, 60)));
+    let mut mask = vec![0; 6400];
+    for row in mask.chunks_mut(80) {
+        row[..20].fill(16);
+    }
+    let guard = Protection::new(&mask, &[], 160, 80);
+    assert!(guard.accepts((0, 0, 50, 80)));
+    assert!(!guard.accepts((10, 0, 150, 80)));
+}
+#[test]
+fn distinct_framings_and_invalid_model_output() {
+    assert!(similar((0, 0, 100, 100), (1, 1, 99, 99)));
+    assert!(!similar((0, 0, 100, 100), (100, 0, 100, 100)));
+    let mut a = Analysis::new(RgbImage::new(1, 1));
+    assert_eq!(a.choices.len(), 1);
+    let original = a.choices[0].1;
+    a.rerank_nima(&[4., f32::NAN]);
+    assert_eq!(a.choices[0].1, original);
+    a.rerank_nima(&[4., 4.]);
+    assert_eq!(a.choices[0].1, original);
+}
+
+// Downsample the whole pixel footprint before converting the GPUI BGRA preview.
+// A single nearest-neighbour sample can turn texture into false edges.
+pub fn preview_proxy(bytes: &[u8], w: u32, h: u32) -> Option<RgbImage> {
+    proxy_at(bytes, w, h, 400)
+}
+
+pub fn proxy_at(bytes: &[u8], w: u32, h: u32, limit: u32) -> Option<RgbImage> {
+    if w == 0 || h == 0 || limit == 0 {
+        return None;
+    }
+    let long = w.max(h);
+    let dim = |n: u32| ((n as u64 * long.min(limit) as u64 / long as u64) as u32).max(1);
+    let frame = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, bytes)?;
+    let small = image::imageops::thumbnail(&frame, dim(w), dim(h));
+    Some(RgbImage::from_fn(small.width(), small.height(), |x, y| {
+        let [b, g, r, _] = small.get_pixel(x, y).0;
+        image::Rgb([r, g, b])
+    }))
+}
+
+#[test]
+fn proxy_preserves_color_and_averages_detail() {
+    let pixels = [0, 0, 255, 255, 0, 0, 1, 255].repeat(800);
+    let im = preview_proxy(&pixels, 800, 2).unwrap();
+    assert_eq!(im.dimensions(), (400, 1));
+    assert_eq!(im.get_pixel(0, 0).0, [128, 0, 0]);
+    assert!(preview_proxy(&[], 400, 200).is_none());
 }

@@ -571,47 +571,57 @@ pub fn jpeg_profile(
     enc.encode_image(&im.to_rgb8())?;
     Ok(buf)
 }
-pub fn check(e: &str, l: &str, custom: bool, target: bool) -> Result<String> {
+pub fn check(e: &str, l: &str, custom: bool, arri_p3: bool) -> Result<String> {
     let root = std::env::current_exe()?.with_file_name("film").join("data");
-    let mut files: Vec<String> = match e {
-        "jtl" => {
-            crate::jtl::check(l)?;
-            return Ok("JTL 运行库与当前风格已找到".into());
+    if e == "jtl" {
+        crate::jtl::check(l)?;
+        return Ok("JTL 运行库与当前风格已找到".into());
+    }
+    if !crate::optics::available() {
+        return Ok("缺少 AnyCam 运行库，请检查 optics".into());
+    }
+    let mut files: Vec<String> = vec!["../raw.exe".into()];
+    match e {
+        "hasselblad_x2d" => {
+            files.push("../../optics/upstream/assets/x2d/hasselblad_x2d.bin".into());
         }
-        "fuji_x100vi" => vec![format!("film/x100vi_{l}.bin")],
-        "fotufilm" => vec!["film/fotufilm/fotufilm.bin".into()],
-        "hasselblad_x2d" => vec!["film/anycam/hasselblad_x2d.bin".into()],
-        "oppo_x9u_master" => vec!["film/oppo/oppo_master.bin".into()],
-        "arri_logc3" => vec!["film/arri/display_sdr.bin".into()],
-        "leica_llog" if !custom => vec![format!("film/llog/{l}.bin")],
-        "leica_m9" | "leica_m240p" | "leica_m10r" => vec![
-            format!("film/anycam/{e}.bin"),
-            format!(
-                "film/anycam/{}.bin",
-                match e {
-                    "leica_m9" => "awb_p3",
-                    "leica_m240p" => "m240_awb",
-                    _ => "m10r_awb",
-                }
-            ),
-        ],
-        _ => vec![],
-    };
-    if e == "arri_logc3" && l != "standard" {
-        files.push(format!("film/arri/look_{l}.bin"))
-    }
-    if !target && e == "hasselblad_x2d" {
-        files.push("film/anycam/hasselblad_x2d_adobe.dcp".into())
-    }
-    if !target && e == "oppo_x9u_master" {
-        files.push("dcp/oppo_x9u_wide.dcp".into())
-    }
-    if e != "jtl" {
-        files.extend([
-            "../film.jar".into(),
-            "../runtime/bin/java.exe".into(),
-            "../raw.exe".into(),
-        ])
+        "arri_logc3" => {
+            if arri_p3 {
+                files.push("../../optics/arri_p3.py".into());
+            }
+            let external = std::env::var_os("ANYCAM_ARRI_DIR").map(std::path::PathBuf::from);
+            let lut = if arri_p3 {
+                "LUTs/ARRI_LogC3-to-St2084_2K_P3-D65_DW203_v2_65.cube"
+            } else {
+                "LUTs/ARRI_LogC3-to-Gamma24_Rec709_D65-Classic_33.cube"
+            };
+            if !external.as_ref().is_some_and(|dir| dir.join(lut).is_file()) {
+                files.push(if arri_p3 {
+                    format!("film/arri/{lut}")
+                } else {
+                    "film/arri/display_sdr.bin".into()
+                });
+            }
+            if l != "standard"
+                && !external.is_some_and(|dir| {
+                    dir.join("LookLibrary").read_dir().is_ok_and(|mut it| {
+                        it.any(|r| {
+                            r.is_ok_and(|f| {
+                                let n = f.file_name();
+                                let name = n.to_string_lossy();
+                                name.starts_with(&format!("{l} ")) && name.ends_with(".cube")
+                            })
+                        })
+                    })
+                })
+            {
+                files.push(format!("film/arri/look_{l}.bin"))
+            }
+        }
+        "leica_llog" if !custom && std::env::var_os("ANYCAM_LLOG_DIR").is_none() => {
+            files.push(format!("film/llog/{l}.bin"))
+        }
+        _ => {}
     }
     files.retain(|f| {
         !root
@@ -620,7 +630,7 @@ pub fn check(e: &str, l: &str, custom: bool, target: bool) -> Result<String> {
             .is_ok_and(|m| m.is_file() && m.len() > 0)
     });
     Ok(if files.is_empty() {
-        "当前风格资源已找到".into()
+        "AnyCam 已安装，显影时核验机身校准与风格".into()
     } else {
         format!("缺少 {}", files.join(" · "))
     })

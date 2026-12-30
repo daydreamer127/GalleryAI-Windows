@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 use gpui::prelude::FluentBuilder;
+mod targets;
 mod assist;
 mod catalog;
 mod chrome;
@@ -12,6 +13,7 @@ mod film;
 mod grading;
 mod hdr;
 mod history;
+mod inference;
 mod inspect;
 mod intelligence;
 mod job;
@@ -20,6 +22,7 @@ mod library;
 mod local;
 mod lut;
 mod metadata;
+mod optics;
 mod reduce;
 mod search_input;
 mod selection;
@@ -157,7 +160,7 @@ impl Gallery {
         })
         .detach();
         let data: serde_json::Value =
-            serde_json::from_str(include_str!("../../src/film.json")).unwrap();
+            serde_json::from_str(include_str!("../data/film.json")).unwrap();
         let mut modes = vec![];
         for (id, v) in data["engines"].as_object().unwrap() {
             modes.push((
@@ -401,7 +404,7 @@ impl Gallery {
         let Some(path) = self.photos.get(self.index).cloned() else {
             return;
         };
-        if !film::raw(&path) || self.profiles.is_empty() {
+        if !film::raw(&path) || (!manual && self.profiles.is_empty()) {
             if manual {
                 self.msg = "请打开 RAW 并导入源 DCP".into()
             }
@@ -413,13 +416,21 @@ impl Gallery {
         cx.spawn(async move |this, cx| {
             let found = cx
                 .background_executor()
-                .spawn(async move { metadata::match_dcp(&path, &profiles) })
+                .spawn(async move { metadata::match_dcp(&path, &profiles, manual) })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 if s.generation != generation || s.source != current || s.busy {
                     return;
                 }
-                if let Some(i) = found {
+                if let Some(file) = found {
+                    let i = if let Some(idx) = s.profiles.iter().position(|p| *p == file) {
+                        idx + 1
+                    } else if manual {
+                        s.profiles.push(file);
+                        s.profiles.len()
+                    } else {
+                        return;
+                    };
                     s.source = i;
                     s.msg = format!("匹配源 DCP · {}", name(&s.profiles[i - 1]));
                     if manual {
@@ -652,8 +663,8 @@ impl Gallery {
                             s.remember()
                         } else {
                             let looks = &s.modes[s.engine].2;
-                            let mut count = 0;
-
+                            // Match Android tools/llog/convert_luts.py priority, independent of picker order.
+                            let mut selected = std::collections::BTreeMap::new();
                             for path in list {
                                 let stem = path
                                     .file_stem()
@@ -674,8 +685,25 @@ impl Gallery {
                                 else {
                                     continue;
                                 };
-                                s.edit.logs.insert(slot.0.clone(), path);
-                                count += 1;
+                                let rank = if stem == format!("llog_{key}_65") {
+                                    3
+                                } else if stem == format!("llog_{key}_33") {
+                                    2
+                                } else if stem == key {
+                                    1
+                                } else {
+                                    0
+                                };
+                                let choice = selected
+                                    .entry(slot.0.clone())
+                                    .or_insert((rank, path.clone()));
+                                if rank > choice.0 {
+                                    *choice = (rank, path);
+                                }
+                            }
+                            let count = selected.len();
+                            for (key, (_, path)) in selected {
+                                s.edit.logs.insert(key, path);
                             }
                             s.msg = format!("L-Log 已关联 {count} 项，跳过 {} 项", total - count);
                             s.store_library(true)
@@ -728,7 +756,14 @@ impl Gallery {
         let e = e.clone();
         let l = looks[self.look].0.clone();
         let get = |n: usize| self.profiles.get(n.wrapping_sub(1)).cloned();
-        let (src, dst) = (get(self.source), get(self.target));
+        let (src, dst) = (
+            get(self.source),
+            if e == "leica_llog" {
+                None
+            } else {
+                get(self.target)
+            },
+        );
         let settings = self.settings.clone();
         let crop = self.crop;
 
@@ -743,7 +778,15 @@ impl Gallery {
         } else {
             "tif".into()
         };
-        let wide = edit.p3 && format != 2;
+        let arri_p3 = !ordinary && settings.arri_p3(&e) && format != 2;
+        if arri_p3 && format == 3 {
+            self.msg = "ARRI P3 不复用原图增益图，请用 P3 HDR 导出".into();
+            return;
+        }
+        let wide = (edit.p3 || arri_p3) && format != 2;
+        if arri_p3 {
+            edit.p3 = true;
+        }
         let automatic = self.studio.automatic;
         if automatic {
             self.studio.running = true;
@@ -1009,7 +1052,7 @@ impl Gallery {
                                 let (e, _, looks) = &s.modes[s.engine];
                                 let l = &looks[s.look].0;
                                 s.msg =
-                                    editor::check(e, l, s.edit.logs.contains_key(l), s.target > 0)
+                                    editor::check(e, l, s.edit.logs.contains_key(l), s.settings.arri_p3(e))
                                         .unwrap_or_else(|e| e.to_string());
                                 if e == "leica_llog" {
                                     if let Some(p) = s.edit.logs.get(l) {
@@ -1154,20 +1197,13 @@ impl Gallery {
                     10..=99 if s.engine == id - 10 => return,
                     10..=99 => {
                         s.settings = Default::default();
+                        s.target = 0; // Camera-specific overrides must not leak into another engine.
                         s.engine = id - 10;
                         s.look = 0
                     }
                     100..=999 => {
                         s.look = id - 100;
-                        let options = controls::options(&s.modes[s.engine].0, s.look);
-                        s.settings.0.retain(|key, v| {
-                            options.iter().any(|o| {
-                                o["k"] == key.as_str()
-                                    && o["items"].as_array().is_none_or(|items| {
-                                        items.iter().any(|i| i[0] == v.as_str())
-                                    })
-                            })
-                        });
+                        s.settings.validate(&s.modes[s.engine].0, s.look);
                     }
                     1_000_000_000 => s.pick(1, cx),
                     1000.. => {
@@ -1210,9 +1246,7 @@ impl Render for Gallery {
         self.inspect_preview(cx);
         let (e, _, looks) = &self.modes[self.engine];
         let j = e == "jtl";
-        let locked = !self.ordinary
-            && !j
-            && (self.source == 0 || (e.starts_with("leica_m") && self.target == 0));
+        let locked = !self.ordinary && !j && self.source == 0;
         let p = self.photos.get(self.index);
         let movie = p.is_some_and(|p| metadata::video(p));
         let section = |title: String| {
@@ -1853,44 +1887,54 @@ impl Render for Gallery {
                                 "设为源".into(),
                                 self.source == *i,
                                 cx,
-                            ))
-                            .child(self.btn(
+                            ));
+                        if e != "leica_llog" {
+                            right = right.child(self.btn(
                                 972_000_000 + *i,
                                 "设为目标".into(),
                                 self.target == *i,
                                 cx,
                             ));
+                        }
                     }
                 }
                 right = right
-                    .child(section("安卓 AHD · DNG 自动校正".into()))
+                    .child(section("AnyCam · AHD · DNG 自动校正".into()))
                     .child(self.btn(940_000_016, "匹配机身".into(), false, cx))
-                    .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx))
-                    .child(self.btn(
-                        6,
-                        if e.starts_with("fuji") && self.target == 0 {
-                            "目标 · 富士原版内嵌校准".into()
-                        } else {
-                            format!("目标 DCP · {}", label(self.target))
-                        },
-                        false,
-                        cx,
-                    ))
-                    .child(
-                        self.btn(
-                            7,
-                            if self.tuning {
-                                "返回风格"
-                            } else {
-                                "显影参数"
-                            }
-                            .into(),
-                            self.tuning,
-                            cx,
-                        ),
-                    )
+                    .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx));
+                if e == "leica_llog" {
+                    right = right.child(section("BT.2020 · L-Log → Rec.709".into()));
+                } else {
+                    let default_target = match e.as_str() {
+                        "nikonz8" => Some("Z8 · 自动查找 Adobe Standard"),
+                        "fuji_x100vi" => Some("富士 · 自动匹配"),
+                        "hasselblad_x2d" => Some("X2D 100C · 自动匹配"),
+                        "oppo_x9u_master" => Some("Find X9 Ultra 主摄"),
+                        "leica_m9" | "leica_m240p" | "leica_m10r" => Some("徕卡 M · 自动匹配"),
+                        _ => None,
+                    };
+                    let title = match (self.target, default_target) {
+                        (0, Some(_)) if targets::profile(e).is_some() => format!("目标 · 内嵌 {}",targets::profile(e).unwrap().0.trim_end_matches(" Adobe Standard.dcp")),
+                        (0, Some(name)) => format!("目标 · {name}"),
+                        _ => format!("目标 DCP · {}", label(self.target)),
+                    };
+                    right = right.child(self.btn(6, title, false, cx));
+                }
             }
-            if self.tuning && !j {
+            right = right.child(
+                self.btn(
+                    7,
+                    if self.tuning {
+                        "返回风格"
+                    } else {
+                        "显影参数"
+                    }
+                    .into(),
+                    self.tuning,
+                    cx,
+                ),
+            );
+            if self.tuning {
                 let rows = controls::options(e, self.look);
                 let mut pane = div()
                     .id(("params", self.engine))
@@ -1935,6 +1979,7 @@ impl Render for Gallery {
                             i + 10,
                             match m.0.as_str() {
                                 "jtl" => "JTL",
+                                "nikonz8" => "Nikon Z8",
                                 "fuji_x100vi" => "X100VI",
                                 "hasselblad_x2d" => "哈苏 X2D",
                                 "fotufilm" => "FotuFilm",
@@ -2046,6 +2091,16 @@ impl Render for Gallery {
                     cx,
                 ),
             );
+            if !self.ordinary && self.settings.arri_p3(e) {
+                right = right.child(section(
+                    if self.settings.hdr(e) {
+                        "Display P3 · 普通导出为 SDR，HDR 请用下方专用按钮"
+                    } else {
+                        "Display P3 · SDR"
+                    }
+                    .into(),
+                ));
+            }
             if !self.ordinary && self.settings.hdr(e) {
                 tools = tools
                     .child(self.btn(900_000_001, "HDR 预览".into(), false, cx))
@@ -2268,7 +2323,7 @@ impl Render for Gallery {
             bar = bar.child("处理中…")
         } else if movie || self.lib.grid {
         } else if locked {
-            bar = bar.child("请选择所需 DCP")
+            bar = bar.child("请选择拍摄机型的源 DCP")
         } else if p.is_some() && !self.busy {
             bar = bar.child(
                 self.btn(
@@ -2376,7 +2431,7 @@ impl Render for Gallery {
                             .text_sm()
                             .text_color(rgb(self.inspect.tint(t.accent, 6)))
                             .child(if compact {
-                                "JTL ↗ · 姜尧耕 · 仅限非商业使用"
+                                "Jiangtherapee-to-Leica ↗ · 非商业"
                             } else {
                                 "Jiangtherapee-to-Leica 1.3.4 ↗ · 姜尧耕 · 仅限非商业使用"
                             })
@@ -2388,6 +2443,33 @@ impl Render for Gallery {
     }
 }
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|x| x == "--verify-ai")
+    {
+        let root = std::env::current_exe().unwrap().with_file_name("film");
+        for (file, mode, side) in [
+            ("mobilenet.onnx", "labels", 224),
+            ("nima.onnx", "nima", 224),
+            ("u2netp.onnx", "subject", 320),
+        ] {
+            if inference::predict(
+                &root.join(file),
+                mode,
+                &image::RgbImage::new(side, side),
+                &[],
+            )
+            .is_err()
+            {
+                std::process::exit(1)
+            }
+        }
+        if inference::predict(&root.join("gaic_mobilenetv2.onnx"), "gaic",
+            &image::RgbImage::new(256,256), &[[0.,0.,255.,255.],[8.,16.,230.,210.]]).is_err() {
+            std::process::exit(1)
+        }
+        return;
+    }
     Application::new().run(|cx| {
         search_input::bind(cx);
         cx.on_window_closed(|cx| {

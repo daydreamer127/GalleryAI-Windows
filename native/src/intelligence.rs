@@ -23,6 +23,14 @@ fn system(exe: &str) -> PathBuf {
         .join("System32")
         .join(exe)
 }
+pub fn thumbnail(im: &RenderImage, limit: u32) -> R<image::RgbImage> {
+    let size = im.size(0);
+    im.as_bytes(0)
+        .and_then(|bytes| {
+            crate::composition::proxy_at(bytes, size.width.0 as u32, size.height.0 as u32, limit)
+        })
+        .ok_or_else(|| "预览像素不可用".to_string())
+}
 pub fn photo(im: &RenderImage) -> image::DynamicImage {
     let size = im.size(0);
     let mut bytes = im.as_bytes(0).unwrap().to_vec();
@@ -37,55 +45,13 @@ pub fn model(path: &Path, mode: &str, proxy: &image::RgbImage) -> R<String> {
     batch(path, mode, std::slice::from_ref(proxy))
 }
 pub fn batch(path: &Path, mode: &str, images: &[image::RgbImage]) -> R<String> {
-    infer(path, mode, images, None)
-}
-fn infer(
-    path: &Path,
-    mode: &str,
-    images: &[image::RgbImage],
-    packet: Option<Vec<u8>>,
-) -> R<String> {
-    let root = std::env::current_exe()
-        .map_err(|e| e.to_string())?
-        .with_file_name("film");
     let side = if mode == "subject" { 320 } else { 224 };
-
-    let mut child = hidden(&mut Command::new(root.join("runtime/bin/java.exe")))
-        .current_dir(root)
-        .args([
-            "-Xmx512m",
-            "-cp",
-            "classifier.jar;ort.jar;film.jar",
-            "ClassifierKt",
-        ])
-        .arg(path)
-        .arg(mode)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    let sent = {
-        let mut pipe = child.stdin.take().unwrap();
-        if let Some(data) = packet {
-            pipe.write_all(&data)
-        } else {
-            images.iter().try_for_each(|im| {
-                pipe.write_all(&image::imageops::resize(
-                    im,
-                    side,
-                    side,
-                    image::imageops::FilterType::Triangle,
-                ))
-            })
-        }
-    };
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    if sent.is_err() || !out.status.success() || s.is_empty() {
-        return Err(format!("{mode} 模型不兼容或加载失败"));
+    let mut scores = Vec::with_capacity(images.len());
+    for im in images {
+        let proxy = image::imageops::resize(im, side, side, image::imageops::FilterType::Triangle);
+        scores.push(crate::inference::predict(path, mode, &proxy, &[])?);
     }
-    Ok(s)
+    Ok(scores.join("\n"))
 }
 pub fn ocr(
     paths: Vec<PathBuf>,
@@ -219,7 +185,7 @@ pub fn review(im: Arc<RenderImage>, url: String, model: String, key: String) -> 
     }
     let mut jpg = vec![];
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 87)
-        .encode_image(&photo(&im).thumbnail(1280, 1280).to_rgb8())
+        .encode_image(&thumbnail(&im, 1280)?)
         .map_err(|e| e.to_string())?;
     let data = json!({"model":model,"max_tokens":500,"messages":[{"role":"user","content":[{"type":"text","text":"请用中文简短评议主体、构图、裁剪与影调。"},{"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{}",STANDARD.encode(jpg))}}]}]});
     let mut file = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
@@ -272,16 +238,7 @@ fn spatial(mode: &str, file: &str, im: image::RgbImage, boxes: &[[f32; 4]]) -> R
     if !path.is_file() {
         return Err(format!("{mode} 未安装"));
     }
-    let mut p = im.width().to_be_bytes().to_vec();
-    p.extend(im.height().to_be_bytes());
-    p.extend(im.into_raw());
-    if !boxes.is_empty() {
-        p.extend((boxes.len() as u32).to_be_bytes());
-        for b in boxes.iter().flatten() {
-            p.extend(b.to_be_bytes())
-        }
-    }
-    infer(&path, mode, &[], Some(p))
+    crate::inference::predict(&path, mode, &im, boxes)
 }
 pub fn pose(im: &image::RgbImage, msg: &mut Vec<String>) -> Vec<(usize, f32, f32)> {
     use image::imageops::*;
@@ -320,7 +277,15 @@ pub fn pose(im: &image::RgbImage, msg: &mut Vec<String>) -> Vec<(usize, f32, f32
         }
     }
 }
-pub fn gaic(im: &image::RgbImage, a: &mut composition::Analysis) {
+pub fn gaic(im: &image::RgbImage, a: &mut composition::Analysis, points: &[(usize, f32, f32)]) {
+    let original = a.choices.clone();
+    if std::env::current_exe().is_ok_and(|p| {
+        p.with_file_name("film")
+            .join("gaic_mobilenetv2.onnx")
+            .is_file()
+    }) {
+        a.add_anchors(points);
+    }
     let (w, h) = im.dimensions();
     let dim = |v: u32| ((v as f32 * 8. / w.min(h) as f32).round() as u32 * 32).clamp(256, 512);
     let (nw, nh) = (dim(w), dim(h));
@@ -345,17 +310,24 @@ pub fn gaic(im: &image::RgbImage, a: &mut composition::Analysis) {
         image::imageops::resize(im, nw, nh, image::imageops::FilterType::Triangle),
         &boxes,
     ) {
-        Err(e) => a.model_info.push_str(&e),
+        Err(e) => {
+            a.choices = original;
+            a.model_info.push_str(&e)
+        }
         Ok(s) => {
             let v: Vec<f32> = s.lines().filter_map(|x| x.parse().ok()).collect();
-            if v.len() == boxes.len() {
+            if v.len() == boxes.len() && v.iter().all(|n| n.is_finite()) {
                 for ((_, score), val) in a.choices.iter_mut().zip(&v[1..]) {
-                    *score = (*score as f32 + ((val - v[0]) / 2.5).clamp(-0.14, 0.16) * 85.)
+                    *score = (*score as f32 + composition::model_gain(val - v[0], 34., 12., *score))
                         .round()
                         .clamp(0., 100.) as u32;
                 }
                 a.choices.sort_by_key(|v| std::cmp::Reverse(v.1));
-                a.model_info.push_str("GAIC 重排");
+                a.model_info
+                    .push_str(&format!("GAIC · {} 候选", boxes.len() - 1));
+            } else {
+                a.choices = original;
+                a.model_info.push_str("GAIC 评分无效");
             }
         }
     }
