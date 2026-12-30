@@ -14,8 +14,8 @@ try {
     if ($LASTEXITCODE) { throw "GPUI build failed" }
 } finally { Pop-Location }
 New-Item -ItemType Directory -Path out -Force | Out-Null
-Copy-Item native/target/x86_64-pc-windows-msvc/release/gallery-ai.exe out/GalleryAI.exe
-Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.2.0.md out/
+Copy-Item native/target/x86_64-pc-windows-msvc/release/gallery-ai.exe out/GuangyuPhoto.exe
+Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.3.0.md out/
 Copy-Item licenses out/ -Recurse -Force
 New-Item -ItemType Directory -Path out/film -Force | Out-Null
 python raw/build.py win native/target/raw-build
@@ -39,7 +39,7 @@ python ai/install_media.py out/media
 if ($LASTEXITCODE) { throw "Media runtime installation failed" }
 Push-Location out/media
 try {
-    $verify = Start-Process -FilePath ../GalleryAI.exe -ArgumentList '--verify-ai' -Wait -PassThru
+    $verify = Start-Process -FilePath ../GuangyuPhoto.exe -ArgumentList '--verify-ai' -Wait -PassThru
     if ($verify.ExitCode -ne 0) { throw "MobileNet / NIMA / U2-Net ONNX self-test failed" }
     " " | .\python.exe -I media.py ocr
     if ($LASTEXITCODE) { throw "OCR initialization failed" }

@@ -1,16 +1,16 @@
-# GalleryAI Windows v1.2.0
+# Guangyu photo v1.3.0
 
 Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI，源自 [GalleryAI Android](https://github.com/wuchuzuoyou/GalleryAi---Intelligent-Photo-Album) 的非官方移植。保留原有用户数据目录，运行桌面核心无需 WebView2、Node.js 或 JVM。
 
-[下载 Windows x64 核心版](https://github.com/daydreamer127/GalleryAI-Windows/releases/download/v1.2.0/GalleryAI-Windows-1.2.0-x64.zip) · [安装说明](RELEASE-1.2.0.md) · [校验与源码](https://github.com/daydreamer127/GalleryAI-Windows/releases/tag/v1.2.0)
+[安装说明](RELEASE-1.3.0.md)
 
-**核心版含 GAIC、NIMA、U²-Net、MobileNet、独立 RAW 解码器和六份内嵌目标 DCP。AnyCam 需用随附脚本在本机安装，JTL 需按独立说明准备。** 从完整旧版升级请解压到新目录，保留原安装。
+**核心版含 GAIC、NIMA、U²-Net、MobileNet、独立 RAW 解码器和七份内嵌目标 DCP。AnyCam 需用随附脚本在本机安装，JTL 需按独立说明准备。** 从完整旧版升级请解压到新目录，保留原安装。
 
 ## 快速开始
 
-1. 运行 `GalleryAI.exe`，打开照片文件夹。点击裁剪，查看候选框和构图评分。
+1. 运行 `GuangyuPhoto.exe`，打开照片文件夹。点击裁剪，查看候选框和构图评分。
 2. 拖动裁剪框或选择比例，结合曲线、八色 HSL 与智能 LUT 精调。
-3. 显影前阅读 [版本说明](RELEASE-1.2.0.md)。源相机 DCP 由用户导入。机身模拟优先使用手选目标，其次使用匹配的内嵌配置。
+3. 显影前阅读 [版本说明](RELEASE-1.3.0.md)。源相机 DCP 由用户导入。机身模拟优先使用手选目标，其次使用匹配的内嵌配置。
 4. 保存副本，不覆盖原图。
 
 ## 主要功能
@@ -33,4 +33,4 @@ Windows x64 本地智能图库与 RAW 编辑器。桌面端使用 Rust 和 GPUI�
 - Windows x64 上使用 Visual Studio 开发者 PowerShell、Windows SDK、Rust MSVC、MinGW-w64、Python 3.12。安装 Python 构建依赖 `numpy h5py onnx`。运行 `./build.ps1 -CoreOnly`，可加 `-TargetZip D:\Profiles\dcp.zip` 内嵌 [匹配清单](tools/targets.json) 中的配置。缺少匹配文件时显式失败。不指定压缩包可构建无内嵌目标的版本。
 - [原始 GAIC 模型与验证](ai/GAIC.md) · [独立 RAW 解码器](raw/README.md) · [DCP](docs/camera-profiles.md) · [ARRI P3](ARRI-P3.md)
 - 本地完整构建使用 `./build.ps1`，详见 [AnyCam](optics/README.md) 和 [JTL](jtl/README.md)。本地构建目录含独立第三方组件，禁止直接当作公开核心包发布。
-- [版权与依赖](NOTICE.md) · [桌面主程序 GPL-3.0-or-later](LICENSE) · [历史迁移记录](MIGRATION.md)。各独立组件适用自身许可。AnyCam 的 GPLNC 名称指 No Claude 限制，JTL 的 PolyForm Noncommercial 另有非商业和署名要求。
+- [版权与依赖](NOTICE.md) · [桌面主程序 GPL-3.0-or-later](LICENSE) · [历史迁移记录](docs/history/MIGRATION.md)。各独立组件适用自身许可。AnyCam 的 GPLNC 名称指 No Claude 限制，JTL 的 PolyForm Noncommercial 另有非商业和署名要求。

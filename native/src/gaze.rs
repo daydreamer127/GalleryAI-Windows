@@ -1,4 +1,3 @@
-// Margin curve adapted from GalleryAI cc55bc5 CompositionRules.gazeSpaceScore.
 // Infer head direction only when all three landmarks belong to one face.
 pub fn direction(
     faces: &[(f32, f32, f32)],
@@ -34,14 +33,12 @@ pub fn direction(
 }
 pub fn bonus(head: Option<(f32, f32)>, x: u32, width: u32) -> f32 {
     let Some((edge, sign)) = head else { return 0. };
-    let u = (edge - x as f32) / width.max(1) as f32;
-    let front = if sign < 0. { u } else { 1. - u };
-    let value = if front < 0.2 {
-        0.1 + 6. * (front - 0.05).max(0.)
-    } else {
-        1. - 1.5 * (front - 0.4).clamp(0., 0.3)
-    };
-    4. * (value - 0.5)
+    let left = edge - x as f32;
+    let front = if sign < 0. { left } else { width as f32 - left };
+    2. - 4.
+        * ((front / width.max(1) as f32 - 0.35) / 0.35)
+            .powi(2)
+            .min(1.)
 }
 #[test]
 fn margins() {

@@ -72,7 +72,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path, help="JTL source checkout, 1f1541d, LF line endings")
     p.add_argument("assets", type=Path, help="Prepared JTL 1.3.4 assets directory")
-    p.add_argument("destination", type=Path, help="New directory next to GalleryAI.exe, named jtl-core")
+    p.add_argument("destination", type=Path, help="New directory next to GuangyuPhoto.exe, named jtl-core")
     p.add_argument("--wheels", type=Path, help="Optional local directory of verified Windows wheels")
     args = p.parse_args()
     if args.destination.exists():

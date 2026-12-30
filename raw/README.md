@@ -1,4 +1,4 @@
-# GalleryAI Windows 独立 RAW 解码器
+# Guangyu photo 独立 RAW 解码器
 
 2026-12-30 更新。解码器和新增代码按 GPL-3.0-or-later 提供。参见根目录 LICENSE。源包包含本版本编译所需的 LibRaw 源码（选择 LGPL 2.1）、IJG JPEG、zlib 及其声明。上游保留各自版权和许可，详见 licenses/ 和依赖源码。使用了 IJG 开发的软件。旧版安卓 GalleryAI cc55bc5 的自定义 FilmRaw、增益图、高光、色度降噪和色边头文件已从当前实现移除，历史版本仍适用原许可。
 

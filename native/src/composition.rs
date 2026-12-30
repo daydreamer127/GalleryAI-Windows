@@ -1,7 +1,5 @@
 #[path = "anchors.rs"]
 mod anchors;
-#[path = "bright_spots.rs"]
-mod bright_spots;
 #[path = "gaze.rs"]
 mod gaze;
 use crate::crop::{Crop, RATIOS};
@@ -325,7 +323,7 @@ impl Analysis {
     pub fn report(&self, c: Crop) -> String {
         let m = self.metrics(c);
         format!(
-            "引导线 {:.0} · 纵深 {:.0} · 配色 {:.0}\n边缘亮斑 {:.1}% · 人脸 {} · 保护 {:.0}%",
+            "线条汇聚 {:.0} · 反差 {:.0} · 色彩集中度 {:.0}\n边缘亮斑 {:.1}% · 人脸 {} · 保护 {:.0}%",
             m.lines * 100.,
             m.depth * 100.,
             m.harmony * 100.,
@@ -346,134 +344,49 @@ impl Analysis {
         let fy = (self.focus.1 * h as f32 - y as f32) / ch as f32;
         let safe = (fx.min(fy).min(1. - fx).min(1. - fy) / if self.portrait { 0.23 } else { 0.14 })
             .clamp(0., 1.);
-        let thirds = |v: f32| (v - 1. / 3.).abs().min((v - 2. / 3.).abs());
-        let placement = (1. - thirds(fx).hypot(thirds(fy)) * 3.).max(0.);
-        let mut gray = [0f32; 72 * 72];
-        let mut clip = 0.;
-        let mut hist = [0u32; 16];
-        let mut hue = [0u32; 36];
-        let mut bands = [[0f32; 2]; 3];
-        let mut lum = [0u32; 256];
-        for (i, v) in gray.iter_mut().enumerate() {
-            let k = i as u32;
-            *v = self.image.get_pixel(
-                x + (2 * (k % 72) + 1) * cw / 144,
-                y + (2 * (k / 72) + 1) * ch / 144,
-            )[0] as f32;
-            hist[*v as usize / 16] += 1;
-            lum[*v as usize] += 1;
-            let band = &mut bands[i / 1728];
-            band[0] += *v;
-            band[1] += *v * *v;
-            let bin = self.hue.get_pixel(
-                x + (2 * (k % 72) + 1) * cw / 144,
-                y + (2 * (k / 72) + 1) * ch / 144,
-            )[0];
-            if bin < 36 {
-                hue[bin as usize] += 1
-            }
-            if *v < 8. || *v > 247. {
-                clip += 1.
+        // Measure spatial energy on a fixed-cost lattice, in crop coordinates.
+        let mut field = [0f32; 48 * 48];
+        let mut bins = [0u32; 36];
+        let mut avg = 0.;
+        for (i, v) in field.iter_mut().enumerate() {
+            let u = x + (2 * (i as u32 % 48) + 1) * cw / 96;
+            let t = y + (2 * (i as u32 / 48) + 1) * ch / 96;
+            *v = self.image.get_pixel(u, t)[0] as f32 / 255.;
+            avg += *v;
+            if let Some(b) = bins.get_mut(self.hue.get_pixel(u, t)[0] as usize) {
+                *b += 1;
             }
         }
-        let (mut mx, mut my, mut border, mut energy) = (0., 0., 0., 0.);
-        let mut inside = 0.;
-        let mut outside = 0.;
-        let mut count = 0;
-        let mut mass = [0f32; 18];
-        let mut pointed = [0f32; 18];
-        let mut cum = 0;
-        let median = lum
-            .iter()
-            .position(|n| {
-                cum += n;
-                cum >= 2592
-            })
-            .unwrap();
-        let threshold = (median + 50).max(190) as f32;
-        let spots = bright_spots::fraction(&gray, threshold);
-        let mut horizon = [0f32; 72];
-        for j in 1..71 {
-            for i in 1..71 {
-                let k = j * 72 + i;
-                let g = (gray[k + 1] - gray[k - 1]).abs() + (gray[k + 72] - gray[k - 72]).abs();
-                let dx = gray[k + 1] - gray[k - 1];
-                let dy = gray[k + 72] - gray[k - 72];
-                let sx = 2. * dx + gray[k + 73] + gray[k - 71] - gray[k + 71] - gray[k - 73];
-                let sy = 2. * dy + gray[k + 73] + gray[k + 71] - gray[k - 71] - gray[k - 73];
-                let e = (sx * sx + sy * sy).sqrt();
-                if e >= 120. && dx * dx + dy * dy > 0. {
-                    let bin = (((dy.atan2(dx).to_degrees() + 90.).rem_euclid(180.) / 10.) as usize)
-                        .min(17);
-                    mass[bin] += e;
-                    if ((fx * 72. - i as f32) * dx + (fy * 72. - j as f32) * dy).abs()
-                        < 15.274 * dx.hypot(dy)
-                    {
-                        pointed[bin] += e
-                    }
-                }
-                horizon[j] += (gray[k + 72] - gray[k - 72]).abs().min(40.);
-                if self.mask.len() == 6400 {
-                    let col = (x * 144 + (2 * i as u32 + 1) * cw) * 80 / (144 * w);
-                    let row = (y * 144 + (2 * j as u32 + 1) * ch) * 80 / (144 * h);
-                    if self.mask[(row * 80 + col) as usize] >= 8 {
-                        inside += g;
-                        count += 1;
-                    } else {
-                        outside += g
-                    }
-                }
-                energy += g;
-                mx += g * i as f32;
-                my += g * j as f32;
-                if i.min(j).min(71 - i).min(71 - j) < 6 {
-                    border += g
-                }
+        avg /= field.len() as f32;
+        let (mut energy, mut rim, mut spots, mut radial, mut balance, mut spread) =
+            (0., 0., 0., 0., [0.; 2], 0.);
+        for j in 1..47 {
+            for i in 1..47 {
+                let k = j * 48 + i;
+                let dx = field[k + 1] - field[k - 1];
+                let dy = field[k + 48] - field[k - 48];
+                let e = dx.hypot(dy);
+                let u = (i as f32 - 23.5) / 48.;
+                let v = (j as f32 - 23.5) / 48.;
+                let edge = (2. * u.abs().max(v.abs())).powi(6);
+                rim += edge * e;
+                spots += edge * (field[k] - avg).max(0.).powi(2);
+                spread += (field[k] - avg).powi(2);
+                balance[0] += e * u;
+                balance[1] += e * v;
+                let a = u + 0.5 - fx;
+                let b = v + 0.5 - fy;
+                radial += (dx * b - dy * a).abs() / a.hypot(b).max(0.03);
+                energy += e;
             }
         }
-        let balance = if energy > 0. {
-            (1. - 2. * (mx / energy / 72. - 0.5).hypot(my / energy / 72. - 0.5)).max(0.)
-        } else {
-            0.
-        };
-        let boundary = (1. - border / energy.max(1.)) * (1. - (2. * spots).min(0.5));
-        let exposure = 1. - clip / 5184.;
-        let detail = (energy / (5184. * 35.)).min(1.);
-        // Android CompositionRules: tonal structure, horizon, golden ratio and subject retention.
-        let mut sum = 0;
-        let p01 = hist
-            .iter()
-            .position(|v| {
-                sum += v;
-                sum >= 51
-            })
-            .unwrap();
-        sum = 0;
-        let p99 = hist
-            .iter()
-            .rposition(|v| {
-                sum += v;
-                sum >= 51
-            })
-            .unwrap();
-        let tonal = 0.6 * ((((p99 - p01) as f32 / 15.) - 0.25) / 0.55).clamp(0., 1.)
-            + 0.4 * ((0.55 - *hist.iter().max().unwrap() as f32 / 5184.) / 0.4).clamp(0., 1.);
-        let (row, &peak) = horizon
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .unwrap();
-        let pos = row as f32 / 72.;
-        let center = (pos - 0.5).abs();
-        let level = if peak < 700. || peak < horizon.iter().sum::<f32>() / 24. {
-            0.5
-        } else if center <= 0.08 {
-            0.1 + center / 0.08 * 0.35
-        } else {
-            0.55 + 0.45 * (1. - thirds(pos) / 0.17).clamp(0., 1.)
-        };
-        let phi = |a: f32| (a - 0.382).abs().min((a - 0.618).abs());
-        let golden = (1. - phi(fx).hypot(phi(fy)) / 0.33375).clamp(0., 1.);
+        let lines = if energy > 0.001 { radial / energy } else { 0.5 };
+        let depth = (spread / 2116.).sqrt().mul_add(4., 0.).min(1.);
+        let harmony = palette(bins);
+        let denom = energy.max(0.001);
+        let centered = (1. - 2. * balance[0].hypot(balance[1]) / denom).max(0.);
+        spots /= 2116.;
+        let quiet = (-2.5 * rim / denom - 12. * spots).exp();
         let mut lost = 0.;
         let mut total = 0.;
         for (i, &m) in self.mask.iter().enumerate() {
@@ -505,15 +418,6 @@ impl Analysis {
                 lost += 0.4 * m as f32 * (1. - free / margin.max(0.01)).powi(2)
             }
         }
-        let inside = inside / count.max(1) as f32;
-        let outside = outside / (4900 - count).max(1) as f32;
-        let isolation = if inside > 0. {
-            ((inside - outside) / inside).clamp(0., 1.)
-        } else if outside > 0. {
-            0.15
-        } else {
-            0.5
-        };
         let face_safe = self
             .faces
             .iter()
@@ -524,35 +428,8 @@ impl Analysis {
             })
             .fold(1f32, f32::min);
         let retain = (1. - lost / total.max(1.)).powi(3) * face_safe;
-        let peak = (0..18)
-            .max_by(|&i, &j| mass[i].total_cmp(&mass[j]))
-            .unwrap();
-        let family = |a: [f32; 18]| a[peak] + a[(peak + 17) % 18] + a[(peak + 1) % 18];
-        let lines = if family(mass) > 0. && family(mass) >= 0.1 * mass.iter().sum::<f32>() {
-            family(pointed) / family(mass)
-        } else {
-            0.5
-        };
-        let depth = depth(bands);
-        let harmony = harmony(hue);
-        // A portrait rewards breathing room and subject separation. A landscape
-        // gives more weight to the horizon, depth, and leading lines.
-        let framing = placement * 0.36 + golden * 0.22 + balance * 0.42;
-        let clarity = exposure * 0.30 + detail * 0.34 + tonal * 0.36;
-        let subject = boundary * 0.55 + isolation * 0.45;
-        let structure = lines * 0.4 + depth * 0.28 + level * 0.32;
-        let weights = if self.portrait {
-            [0.33, 0.23, 0.31, 0.08, 0.05]
-        } else if self.subject {
-            [0.30, 0.24, 0.22, 0.17, 0.07]
-        } else {
-            [0.26, 0.28, 0.09, 0.29, 0.08]
-        };
-        let quality = weights
-            .into_iter()
-            .zip([framing, clarity, subject, structure, harmony])
-            .map(|(a, b)| a * b)
-            .sum::<f32>();
+        let quality =
+            0.19 + 0.24 * quiet + 0.18 * centered + 0.14 * lines + 0.14 * depth + 0.11 * harmony;
         let score = (100. * safe * retain * quality).round().clamp(0., 100.) as u32;
         let m = Metrics {
             score,
@@ -642,47 +519,20 @@ fn subject_edges_are_protected() {
     );
 }
 
-// GalleryAI CompositionRules.kt: 36 hue bins and near/middle/far contrast.
-fn harmony(bins: [u32; 36]) -> f32 {
-    let mut order = std::array::from_fn::<_, 36, _>(|i| i);
-    order.sort_by_key(|&i| std::cmp::Reverse(bins[i]));
-    let [a, b, ..] = order;
-    if bins[a] == 0 {
+fn palette(bins: [u32; 36]) -> f32 {
+    let count = bins.iter().sum::<u32>() as f32;
+    if count == 0. {
         return 0.5;
     }
-    if bins[b] * 2 <= bins[a] {
-        return 0.6;
-    }
-    let diff = a.abs_diff(b);
-    match diff.min(36 - diff) {
-        0..=3 => 0.85,
-        16..=18 => 0.9,
-        10..=14 => 0.8,
-        _ => 0.5,
-    }
+    (bins
+        .iter()
+        .map(|&n| (n as f32 / count).powi(2))
+        .sum::<f32>()
+        * 3.)
+        .min(1.)
 }
-fn depth(bands: [[f32; 2]; 3]) -> f32 {
-    let [far, mid, near] = bands.map(|[sum, sq]| {
-        let mean = sum / 1728.;
-        (mean, (sq / 1728. - mean * mean).max(0.).sqrt())
-    });
-    let max = near.1.max(mid.1).max(far.1);
-    if max < 12. {
-        return 0.5;
-    }
-    let pairs = |a: f32, b: f32, c: f32| ((a > b) as u8 + (b > c) as u8 + (a > c) as u8) as f32;
-    let mono = (pairs(near.1, mid.1, far.1) + pairs(far.0, mid.0, near.0)) / 6.;
-    let gap = (2. * (near.1 - far.1) / (near.1 + far.1 + 0.001)).clamp(0., 1.);
-    0.5 + 0.5 * (0.6 * mono + 0.4 * gap) * (0.5 + 0.5 * ((max - 12.) / 12.).clamp(0., 1.))
-}
-
 #[test]
-fn axes_match_android_thresholds() {
-    let mut bins = [0; 36];
-    bins[0] = 8;
-    bins[18] = 7;
-    assert_eq!(harmony(bins), 0.9);
-    assert_eq!(depth([[0.; 2]; 3]), 0.5);
+fn protects_both_faces() {
     let mut a = Analysis::new(RgbImage::from_pixel(144, 144, image::Rgb([100; 3])));
     a.faces = vec![(0.08, 0.5, 16.), (0.91, 0.5, 16.)];
     a.last.set(None);
@@ -844,4 +694,16 @@ fn proxy_preserves_color_and_averages_detail() {
     assert_eq!(im.dimensions(), (400, 1));
     assert_eq!(im.get_pixel(0, 0).0, [128, 0, 0]);
     assert!(preview_proxy(&[], 400, 200).is_none());
+}
+
+#[test]
+fn peripheral_glare_is_costlier_than_central_light() {
+    let sample = |start| {
+        let image = RgbImage::from_fn(96, 96, |x, y| {
+            let bright = (start..start + 8).contains(&x) && (36..60).contains(&y);
+            image::Rgb([if bright { 255 } else { 75 }; 3])
+        });
+        Analysis::new(image).metrics(Crop::default()).spots
+    };
+    assert!(sample(2) > sample(44));
 }

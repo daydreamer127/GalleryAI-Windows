@@ -182,11 +182,16 @@ pub fn rank(
         } else {
             0.
         };
-        let score = bonus + global.adjustment(local, &total)
-            - (mean - scene.mean.clamp(0.35, 0.65)).abs() * 0.5
+        let fidelity = (1.
+            + 4. * clipping / n
+            + 2. * (mean - scene.mean).powi(2)
+            + 3. * (contrast - target).powi(2))
+        .recip();
+        let score = 0.6 * fidelity + bonus + global.adjustment(local, &total)
+            - (mean - scene.mean.clamp(0.28, 0.72)).abs() * 0.3
             - (contrast - target).abs()
-            - clipping / n * 0.65
-            - (movement / n - 0.065).abs() * 0.15
+            - clipping / n * 0.25
+            - movement / n * 0.15
             - subject_shift / foreground * if scene.id == "PORTRAIT" { 0.32 } else { 0.16 }
             - p.skin * mix * if scene.id == "PORTRAIT" { 0.018 } else { 0.001 }
             - p.tint.abs() * 0.25

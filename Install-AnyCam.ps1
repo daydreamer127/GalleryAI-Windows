@@ -1,7 +1,7 @@
 # Install the optional standalone filter locally from the matching release.
 param([switch]$Cpu)
 $ErrorActionPreference = 'Stop'
-if (!(Test-Path "$PSScriptRoot/GalleryAI.exe")) { throw 'Run from the extracted Windows release.' }
+if (!(Test-Path "$PSScriptRoot/GuangyuPhoto.exe")) { throw 'Run from the extracted Windows release.' }
 if (Test-Path "$PSScriptRoot/optics") { throw 'Use a clean installation; existing optics was not changed.' }
 Get-Command git,py -ErrorAction Stop | Out-Null
 & py -3.12 --version

@@ -2266,7 +2266,7 @@ impl Render for Gallery {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(t.text))
                     .mr_2()
-                    .child("GalleryAI"),
+                    .child("Guangyu photo"),
             )
             .child(self.btn(960_000_016, "图库栏".into(), !self.studio.left, cx))
             .child(self.btn(960_000_017, "工具栏".into(), !self.studio.right, cx))

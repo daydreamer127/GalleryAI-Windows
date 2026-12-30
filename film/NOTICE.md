@@ -1,6 +1,6 @@
-# GalleryAI Windows 显影资源
+# Guangyu photo 显影资源
 
-开发版由本地独立进程 AnyCam 1.4.0 负责非 JTL 胶片显影。旧 Kotlin 显影器、工作进程和数据副本已移除。智能 LUT 的画像和排序使用 Rust。AI 推理通过随附的 Python 环境调用 ONNX Runtime。保留原 LUT 许可和来源声明。
+非 JTL 胶片显影由本地安装的 AnyCam 独立进程处理。桌面端使用 Rust 分析智能 LUT，通过原生 ONNX Runtime 推理。保留原 LUT 许可和来源声明。
 
 - 当前使用新版 AnyCam 的 X2D 100C HNCS。旧版 [AnyCam a2f1ab7](https://github.com/benbaobaoshigemi/AnyCam/tree/a2f1ab7694b52b73743782a55517fb8a6560319f/assets) 的历史数据按 GPL-3.0-or-later 分发，署名和许可保留。新版加载器不再读取旧 HNCS。
 - 保留原 Android GalleryAI cc55bc5 派生的历史 RAW 前端、校准数据与转换工具署名。支持读取本地已有校准。构建和运行均无需 APK。校准转换不改变原许可，尤其是包含完整 Adobe DCP 的记录。

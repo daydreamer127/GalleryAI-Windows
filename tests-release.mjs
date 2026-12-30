@@ -139,17 +139,17 @@ for (const [id, engine] of Object.entries(controls)) {
 }
 
 const pkg = JSON.parse(read("package.json"));
-assert.equal(pkg.version, "1.2.0");
-assert.match(read("native/Cargo.toml"), /^version = "1\.2\.0"$/m);
+assert.equal(pkg.version, "1.3.0");
+assert.match(read("native/Cargo.toml"), /^version = "1\.3\.0"$/m);
 assert.doesNotMatch(read("native/controls.mjs"), /\.vue|new Function|eval\(/);
 const targets = JSON.parse(read("tools/targets.json"));
-assert.equal(Object.keys(targets).length, 6);
+assert.equal(Object.keys(targets).length, 7);
 for (const [id, [file, hash]] of Object.entries(targets)) {
   assert.ok(catalog.engines[id], id);
   assert.ok(read("native/src/targets.rs").includes(file));
   assert.match(hash, /^[0-9a-f]{64}$/);
 }
-assert.ok(!targets.fuji_x100vi);
+assert.equal(targets.fuji_x100vi[0], "Fujifilm X100VI Adobe Standard.dcp");
 assert.ok(read("ai/prepare_models.py").includes("convert_gaic.py"));
 assert.ok(read("native/src/main.rs").includes("gaic_mobilenetv2.onnx"));
 
@@ -159,3 +159,10 @@ if (existsSync(".git")) {
   const tracked = execFileSync("git", ["ls-files", "-z"], {encoding:"utf8"}).split("\0");
   assert.deepEqual(tracked.filter(name=>/^dcp\/|\.dcp$/i.test(name)), [], "Source tree must not ship camera files");
 }
+
+for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.3.0.md"]) {
+  assert.ok(read(file).includes("GuangyuPhoto.exe"), file);
+}
+assert.match(read("native/gallery.rc"), /ProductName", "Guangyu photo/);
+assert.doesNotMatch(read("licenses/Dependencies.txt"), /^(wry-|webview2-|node_modules\/)/m);
+assert.doesNotMatch(read("native/Cargo.lock"), /^name = "(wry|webview2-com)"$/m);

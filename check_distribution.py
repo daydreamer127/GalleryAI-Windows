@@ -8,7 +8,7 @@ EXTS = {".jar",".class",".gacal",".bin",".cube",".dcp",".apk",".np3",".lut"}
 
 def audit(folder):
     root = Path(folder)
-    required = ("GalleryAI.exe","LICENSE","NOTICE.md","film/raw.exe","film/raw-source.zip",
+    required = ("GuangyuPhoto.exe","LICENSE","NOTICE.md","film/raw.exe","film/raw-source.zip",
                 "licenses/LibRaw-LGPL.txt","licenses/LibRaw-copyright.txt",
                 "licenses/IJG.txt","licenses/zlib.txt")
     issues = [f"Missing {name}" for name in required if not (root/name).is_file()]

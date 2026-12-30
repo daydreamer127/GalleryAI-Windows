@@ -33,6 +33,11 @@ pub fn profile(engine: &str) -> Option<(&'static str, &'static [u8])> {
             "OPPO Find X9 Ultra wide camera 23mm f1.5 Adobe Standard.dcp",
             include_bytes!("../targets/oppo_x9u_master.dcp"),
         )),
+        #[cfg(bundled_targets)]
+        "fuji_x100vi" => Some((
+            "Fujifilm X100VI Adobe Standard.dcp",
+            include_bytes!("../targets/fuji_x100vi.dcp"),
+        )),
         _ => None,
     }
 }
@@ -60,5 +65,23 @@ fn keeps_overrides_and_rejects_wrong_fuji() {
         resolve("nikonz8", Some(path.clone())).unwrap().0,
         Some(path)
     );
-    assert!(profile("fuji_x100vi").is_none());
+    assert_eq!(profile("fuji_x100vi").is_some(), cfg!(bundled_targets));
+    assert!(profile("fuji_x100").is_none());
+}
+
+#[cfg(all(test, bundled_targets))]
+#[test]
+fn embedded_fuji_is_scoped_to_the_render() {
+    let (path, guard) = resolve("fuji_x100vi", None).unwrap();
+    let path = path.unwrap();
+    assert_eq!(
+        path.file_name().unwrap(),
+        "Fujifilm X100VI Adobe Standard.dcp"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        profile("fuji_x100vi").unwrap().1
+    );
+    drop(guard);
+    assert!(!path.exists());
 }
