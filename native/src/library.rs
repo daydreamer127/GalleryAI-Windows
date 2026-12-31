@@ -1063,7 +1063,7 @@ impl Gallery {
             labels.push(format!("★{n}"))
         }
         if self.lib.edited.contains(&i) {
-            labels.push("有配方".into())
+            labels.push("已编辑".into())
         }
         div()
             .absolute()

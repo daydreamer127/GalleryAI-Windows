@@ -453,9 +453,16 @@ impl Gallery {
         })
         .detach()
     }
+    fn start_blend(&mut self) {
+        self.studio.fade_start=None;
+        self.studio.outgoing = self.inspect.screen.as_ref().or(self.cropped.as_ref()).or(self.preview.as_ref())
+            .filter(|pic|!self.view.active() && !self.inspect.split && !self.cropping && !self.inspect.mark
+                && pic.as_bytes(0).is_some_and(|b|b.len()<=32*1024*1024)).cloned();
+    }
     fn load(&mut self, cx: &mut Context<Self>) {
         self.lib.confirm = None;
         self.lib.review.clear();
+        self.start_blend();
         self.generation += 1;
         self.studio.input=None;
         self.studio.curve_drag=false;
@@ -944,6 +951,7 @@ impl Gallery {
                                 .or_else(|| s.cropped.clone())
                                 .or_else(|| s.preview.clone());
                         }
+                        if preview && s.studio.drag.is_none(){s.start_blend();}
                         s.result = Some(p.clone());
                         s.before = false;
                         s.request(p, cx);
@@ -1036,8 +1044,8 @@ impl Gallery {
         let t = self.theme;
         let toolbar = matches!(id, 0..=4 | 9 | 940_000_000..=940_000_009 | 940_000_013..=940_000_015 | 940_000_017..=940_000_018 | 930_000_019 | 900_000_000..=900_000_002);
         let row = matches!(id, 100..=999_999);
-        let hovering=self.studio.highlight.filter(|v|v.0==id);
-        let strength=hovering.map(|(_,start)| (start.elapsed().as_secs_f32()/0.12).min(1.)).unwrap_or(0.);
+        let (strength,pressure)=self.studio.feedback.amount(id);
+        let pill=toolbar || matches!(id,980_000_001|980_000_002|980_000_021);
         let icon=match id {
             0|1_000_000_001=>Some("\u{eb9f}"),
             1|1_000_000_000=>Some("\u{e838}"),
@@ -1050,7 +1058,7 @@ impl Gallery {
         let accent = self.inspect.tint(t.accent, 10);
         div()
             .id(id)
-            .rounded_lg()
+            .rounded(px(12.))
             .px(px(if toolbar { 9. } else { 10. }))
             .py(px(6.))
             .text_sm()
@@ -1058,12 +1066,12 @@ impl Gallery {
             .relative()
             .font_weight(FontWeight::NORMAL)
             .when(!row || on, |d| {
-                d.rounded_xl()
+                d.rounded(px(12.))
                     .bg(t.enamel(if on { accent } else { t.button }, on))
                     .shadow(t.depth(false))
-                    .child(t.frost(toolbar))
+                    .child(t.frost(pill))
             })
-            .when(toolbar, |d| {
+            .when(pill, |d| {
                 d.rounded_full().flex_shrink_0()
             })
             .when((930_000_001..930_000_040).contains(&id), |d| {
@@ -1072,18 +1080,24 @@ impl Gallery {
             .when(id == 940_000_015, |d| d.max_w(px(210.)))
             .text_color(rgb(if on { t.on_accent } else { t.text }))
             .on_hover(cx.listener(move |s, inside:&bool, _,cx|{
-                if *inside {s.studio.highlight=Some((id,std::time::Instant::now()))}
-                else if s.studio.highlight.is_some_and(|v|v.0==id){s.studio.highlight=None;}
+                s.studio.feedback.enter(id,*inside);
                 cx.notify();
             }))
-            .when(strength>0., |d|{
+            .on_mouse_down(MouseButton::Left,cx.listener(move|s,_,_,cx|{
+                s.studio.feedback.press=Some((id,std::time::Instant::now()));
+                cx.notify();
+            }))
+            .when(strength>0. || pressure>0., |d|{
                 let face=if on {chrome::mix(accent,0xffffff,strength*0.09)}
                     else {chrome::mix(if row{t.panel}else{t.button}, t.hover, strength)};
                 let mut depth=t.depth(false);
-                if let Some(blur)=depth.last_mut() {blur.offset.y+=px(1.5*strength);blur.blur_radius+=px(2.*strength);}
-                d.bg(t.enamel(face,on)).shadow(depth)
+                for blur in &mut depth {
+                    blur.offset.y=(blur.offset.y+px(strength))*(1.-pressure);
+                    blur.blur_radius+=px(1.5*strength);
+                }
+                d.top(px(pressure-strength*0.65)).bg(t.enamel(chrome::mix(face,0,pressure*0.10),on)).shadow(depth)
             })
-            .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)).shadow_none())
+            .active(move |d| d.shadow_none())
             .when(!label.is_empty(), |d| if let Some(glyph)=icon {
                 d.child(div().flex().items_center().justify_center().gap_1()
                     .child(div().font_family("Segoe MDL2 Assets").text_size(px(14.)).child(glyph))
@@ -1373,7 +1387,28 @@ impl Gallery {
 }
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.studio.highlight.is_some_and(|(_,t)|t.elapsed().as_millis()<120){window.request_animation_frame();}
+        if self.studio.feedback.moving() && window.is_window_active(){window.request_animation_frame();}
+        let now=std::time::Instant::now();
+        let (left_fraction,ml)=self.studio.rails[0].slot(usize::from(!self.studio.left),2,now);
+        let (right_fraction,mr)=self.studio.rails[1].slot(usize::from(!self.studio.right),2,now);
+        let (filter_open,mf)=self.studio.rails[2].slot(usize::from(self.studio.filters || self.lib.grid),2,now);
+        let (engine_open,me)=self.studio.rails[3].slot(usize::from(self.studio.engines),2,now);
+        if ml || mr || mf || me {window.request_animation_frame();}
+        let mut fade=1.;
+        if let Some(old)=self.studio.outgoing.as_ref() {
+            let frame=self.inspect.screen.as_ref().or(self.cropped.as_ref()).or(self.preview.as_ref());
+            if !self.lib.grid && !self.cropping && !self.inspect.split && !self.inspect.mark && window.is_window_active()
+                && frame.is_some_and(|f|!std::sync::Arc::ptr_eq(f,old)) {
+                let start=*self.studio.fade_start.get_or_insert(now);
+                let t=(now.duration_since(start).as_secs_f32()/0.17).min(1.);
+                fade=t*t*(3.-2.*t);
+            }
+            if fade<1. {window.request_animation_frame();}
+            else if self.studio.fade_start.is_some() || !self.decoding || self.lib.grid || self.cropping || self.inspect.split || self.inspect.mark {
+                if let Some(old)=self.studio.outgoing.take() && std::sync::Arc::strong_count(&old)==1 {cx.drop_image(old,None)}
+                self.studio.fade_start=None;
+            }
+        }
         let width = f32::from(window.viewport_size().width);
         let density = layout::density(width);
         let compact = density < 1.;
@@ -1432,8 +1467,8 @@ impl Render for Gallery {
                     .overflow_hidden()
                     .child(self.search.clone()),
             )
-            .when(self.studio.filters || self.lib.grid, |d| {
-                d.child(self.btn(950000008, "智能索引与评图".into(), self.lib.ai, cx))
+            .when(filter_open>0., |d| {
+                let choices=div().flex().flex_col().gap_2().flex_shrink_0().child(self.btn(950000008, "智能索引与评图".into(), self.lib.ai, cx))
                     .child(
                         self.btn(
                             920_000_000,
@@ -1478,7 +1513,9 @@ impl Render for Gallery {
                         },
                         self.lib.minimum > 0,
                         cx,
-                    ))
+                    ));
+                d.child(div().flex_shrink_0().overflow_hidden().opacity(filter_open)
+                    .when(filter_open<1.,|v|v.max_h(px(260.*filter_open))).child(choices))
             })
             .child(
                 uniform_list(
@@ -1744,7 +1781,7 @@ impl Render for Gallery {
                         false,
                         cx,
                     ));
-                panel = panel.child(section("基础调整 · 点数值输入 / 右键名称置顶".into()));
+                panel = panel.child(section("基础调整".into()));
                 let titles = [
                     "曝光 EV",
                     "对比度",
@@ -2210,7 +2247,7 @@ impl Render for Gallery {
                 }
                 right = right
                     .child(self.btn(8, "重置参数".into(), false, cx))
-                    .child(pane);
+                    .child(pane.with_animation("parameter-in", Animation::new(std::time::Duration::from_millis(160)), |v,p|v.opacity(p)));
             } else {
                 right = right.child(self.btn(
                     980_000_004,
@@ -2222,7 +2259,7 @@ impl Render for Gallery {
                     self.studio.engines,
                     cx,
                 ));
-                if self.studio.engines {
+                if engine_open>0. {
                     let engines: Vec<_> = self.modes.iter().enumerate().map(|(i, m)| {
                         (i + 10, match m.0.as_str() {
                             "jtl" => "JTL",
@@ -2239,7 +2276,9 @@ impl Render for Gallery {
                             _ => m.1.as_str(),
                         })
                     }).collect();
-                    right = right.child(self.segments(SwitchGroup::Engines, self.engine, &engines, window, cx));
+                    right = right.child(div().overflow_hidden().flex_shrink_0().opacity(engine_open)
+                        .when(engine_open<1.,|d|d.max_h(px(184.*engine_open)))
+                        .child(self.segments(SwitchGroup::Engines, self.engine, &engines, window, cx)));
                 }
                 if e == "arri_logc3" {
                     let choice = match self.settings.value("arri_display") {
@@ -2287,16 +2326,13 @@ impl Render for Gallery {
         if movie {
             stage = stage.child(self.btn(950000018, "▶ 使用系统播放器播放".into(), true, cx))
         } else if let Some(im) = self.cropped.as_ref().or(self.preview.as_ref()) {
-            stage = stage.child(
-                self.surface(
-                    self.inspect
-                        .marked
-                        .clone()
-                        .or_else(|| self.inspect.screen.clone())
-                        .unwrap_or_else(|| im.clone()),
-                    cx,
-                ),
-            )
+            if fade<1. && let Some(old)=&self.studio.outgoing {
+                stage=stage.relative().child(img(old.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Contain));
+            }
+            let surface=self.surface(self.inspect.marked.clone().or_else(|| self.inspect.screen.clone()).unwrap_or_else(||im.clone()),cx);
+            stage=stage.child(div().size_full().bg(rgb(t.stage)).opacity(fade).child(surface))
+        } else if let Some(old)=&self.studio.outgoing {
+            stage=stage.child(img(old.clone()).size_full().object_fit(ObjectFit::Contain));
         } else if p.is_none() {
             stage = stage.child(
                 div()
@@ -2364,10 +2400,10 @@ impl Render for Gallery {
                     .text_center(),
             );
         let mut navigation = p.map(|_| navigation);
-        if self.studio.left {
+        if left_fraction==0. {
             tools = tools.children(navigation.take());
         }
-        let rail_width = if self.studio.left { 210. } else { lw - 22. };
+        let rail_width = if left_fraction==0. { 210. } else { lw - 22. };
         if p.is_some() && !locked && !self.busy && !movie {
             if !self.ordinary && self.settings.arri_p3(e) {
                 right = right.child(section(
@@ -2473,7 +2509,7 @@ impl Render for Gallery {
                 .id("viewer-tools")
                 .overflow_y_scroll()
                 .flex_shrink_0()
-                .max_h(px(if self.studio.left {
+                .max_h(px(if left_fraction==0. {
                     138.
                 } else if short {
                     144.
@@ -2490,13 +2526,13 @@ impl Render for Gallery {
             .min_h_0()
             .flex_shrink_0()
             .child(gallery);
-        if !self.studio.left && !self.lib.grid {
+        if left_fraction>0. && !self.lib.grid {
             left = left
                 .children(navigation.take())
                 .children(viewer_tools.take());
         }
         let mut actions = div().flex().gap_2().flex_shrink_0();
-        if !self.studio.left {
+        if left_fraction>0. {
             actions = actions.flex_col();
         }
         if p.is_some() && !locked && !self.busy && !movie && !self.cropping {
@@ -2533,11 +2569,11 @@ impl Render for Gallery {
             );
         }
         let mut actions = Some(actions);
-        if !self.studio.left {
+        if left_fraction>0. {
             left = left.children(actions.take());
         }
         if self.preview.is_some() && !movie && !self.cropping && !self.studio.hide_zoom {
-            let room=width-46.0-if self.studio.left{0.}else{lw}-if self.studio.right{0.}else{rw};
+            let room=width-46.0-if left_fraction==0.{0.}else{lw}-if self.studio.right{0.}else{rw};
             stage=stage.relative().child(div().absolute().bottom(px(12.)).left_0().right_0()
                 .flex().justify_center().child(
                     div().flex().items_center().rounded_full().px_1().py_1().gap_1()
@@ -2545,7 +2581,7 @@ impl Render for Gallery {
                     .child(self.btn(980_000_001,"−".into(),false,cx).rounded_full())
                     .child(self.btn(930_000_019,"100%".into(),self.view.active(),cx).text_center().min_w(px(61.)).rounded_full())
                     .child(self.btn(980_000_002,"+".into(),false,cx).rounded_full())
-                    .when(room>255.,|d|d.child(self.btn(940_000_003,"适应".into(),false,cx).rounded_full()))
+                    .when(room>286.,|d|d.child(self.btn(940_000_003,"适应窗口".into(),false,cx).rounded_full()))
                     .when(room>410.,|d|d.child(self.btn(980_000_021,"分屏".into(),self.inspect.split,cx).rounded_full()))
                     .when(room>540.,|d|d.when_some(self.cropped.as_ref().or(self.preview.as_ref()),|d,im|{
                         let size=im.size(0);
@@ -2553,7 +2589,7 @@ impl Render for Gallery {
                     }))));
         }
         let center = div().flex_1().min_w_0().flex().flex_col().gap_2().child(stage)
-            .when(self.studio.left, |d| d.children(actions.take()))
+            .when(left_fraction==0., |d| d.children(actions.take()))
             .when_some(
                 p.and_then(|p| self.tags.get(p))
                     .filter(|tag| !tag.2.is_empty()),
@@ -2567,7 +2603,7 @@ impl Render for Gallery {
                     )
                 },
             )
-            .when(self.studio.left, |d| d.children(viewer_tools.take()))
+            .when(left_fraction==0., |d| d.children(viewer_tools.take()))
             .when(p.is_some(), |d| {
                 d.child(
                     div()
@@ -2610,7 +2646,7 @@ impl Render for Gallery {
                     .mr_2()
                     .child("Guangyu photo"),
             )
-            .child(self.btn(0, if compact {"打开"}else{"打开照片"}.into(), p.is_none(), cx))
+            .child(self.btn(0, "打开照片".into(), p.is_none(), cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             // Reserve space from the viewport, independently of dynamic actions on the right.
             .child(div().flex_shrink_0().w(px(((width - 1062.) * 0.5).max(0.))))
@@ -2736,8 +2772,9 @@ impl Render for Gallery {
                     .flex()
                     .min_h_0()
                     .flex_1()
-                    .when(!self.studio.left, |d| {
-                        d.child(left.with_animation("rail-in",Animation::new(std::time::Duration::from_millis(170)), |v,p|v.opacity(0.65+p*0.35))).child(self.splitter(0, lw, cx))
+                    .when(left_fraction>0., |d| {
+                        d.child(div().flex().overflow_hidden().flex_shrink_0().w(px((lw+8.)*left_fraction))
+                            .opacity(left_fraction).child(left).child(self.splitter(0,lw,cx)))
                     })
                     .when(self.lib.grid, |d| d.child(self.grid_ui(cx)))
                     .when(!self.lib.grid, |d| d.child(center))
@@ -2745,8 +2782,9 @@ impl Render for Gallery {
                         d.child(self.ai_ui(cx))
                     })
                     .when(
-                        !self.studio.right && !self.lib.grid && !self.lib.ai && !movie,
-                        |d| d.child(self.splitter(1, rw, cx)).child(right.with_animation("tools-in", Animation::new(std::time::Duration::from_millis(170)),|v,p|v.opacity(0.65+p*0.35))),
+                        right_fraction>0. && !self.lib.grid && !self.lib.ai && !movie,
+                        |d| d.child(div().flex().overflow_hidden().flex_shrink_0().w(px((rw+8.)*right_fraction))
+                            .opacity(right_fraction).child(self.splitter(1,rw,cx)).child(right)),
                     ),
             )
             .child(

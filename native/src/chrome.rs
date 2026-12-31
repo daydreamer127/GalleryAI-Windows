@@ -1,6 +1,6 @@
 // Small GPUI surfaces only. No framebuffer capture or image filtering.
 use crate::theme::Theme;
-use gpui::prelude::FluentBuilder;
+
 use gpui::*;
 
 fn gradient(angle: f32, start: u32, end: u32) -> Background {
@@ -11,20 +11,33 @@ fn gradient(angle: f32, start: u32, end: u32) -> Background {
     )
 }
 
-// One shared monochrome texture, confined to the chrome. No per-frame noise.
-fn grain() -> std::sync::Arc<RenderImage> {
-    static TEXTURE: std::sync::OnceLock<std::sync::Arc<RenderImage>> = std::sync::OnceLock::new();
-    TEXTURE
+// Cache a small set of physical-pixel sizes instead of resampling a full-panel bitmap.
+fn grain(w: f32, h: f32) -> std::sync::Arc<RenderImage> {
+    use std::sync::{Arc, OnceLock};
+    const WIDTHS: [u32; 10] = [32, 48, 64, 88, 120, 160, 224, 320, 480, 800];
+    const HEIGHTS: [u32; 6] = [24, 36, 48, 64, 96, 160];
+    static TILES: [OnceLock<Arc<RenderImage>>; 60] = [const { OnceLock::new() }; 60];
+    let bucket = |list: &[u32], size: f32| {
+        list.partition_point(|&x| (x as f32) < size)
+            .min(list.len() - 1)
+    };
+    let (i, j) = (bucket(&WIDTHS, w), bucket(&HEIGHTS, h));
+    TILES[i * HEIGHTS.len() + j]
         .get_or_init(|| {
             let mut seed = 0x735ca27bu32;
-            let image = image::RgbaImage::from_fn(1024, 192, |_, _| {
+            let mut noise = || {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
-                let c = if seed & 1 == 0 { 255 } else { 0 };
-                image::Rgba([c, c, c, 1 + ((seed >> 16) % 5) as u8])
+                (seed >> 24) as i32
+            };
+            // Centered triangular noise: sparse glints and pits, no large blotches.
+            let image = image::RgbaImage::from_fn(WIDTHS[i], HEIGHTS[j], |_, _| {
+                let n = noise() - noise();
+                let c = if n > 0 { 255 } else { 0 };
+                image::Rgba([c, c, c, ((n.abs() * 19 + 127) / 255) as u8])
             });
-            std::sync::Arc::new(RenderImage::new([image::Frame::new(image)]))
+            Arc::new(RenderImage::new([image::Frame::new(image)]))
         })
         .clone()
 }
@@ -44,7 +57,7 @@ impl Theme {
             ]
         } else {
             vec![
-                shadow(1., 1., 0., 0x291e491f, 0x00000048),
+                shadow(1., 2., -0.5, 0x291e491f, 0x00000048),
                 shadow(3., 6., -2., 0x291e4936, 0x00000088),
             ]
         }
@@ -78,33 +91,48 @@ impl Theme {
     }
 
     pub fn enamel(self, base: u32, selected: bool) -> Background {
-        let light = if self.light && !selected { 0.45 } else { 0.105 };
+        let light = if self.light && !selected { 0.45 } else { 0.135 };
         gradient(
             180.,
             (mix(base, 0xffffff, light) << 8) | 255,
-            (mix(base, 0, 0.065) << 8) | 255,
+            (mix(base, 0, 0.085) << 8) | 255,
         )
     }
 
     pub fn frost(self, pill: bool) -> Div {
-        // Keep the grain inside the face even on narrow labels and high DPI screens.
-        div()
-            .overflow_hidden()
-            .absolute()
-            .inset_0()
-            .rounded_xl()
-            .when(pill, |d| d.rounded_full())
-            .border_1()
-            .border_color(rgba(if self.light { 0xffffff58 } else { 0xffffff18 }))
-            .child(
-                img(grain())
-                    .absolute()
-                    .inset_0()
-                    .size_full()
-                    .rounded_xl()
-                    .when(pill, |d| d.rounded_full())
-                    .object_fit(ObjectFit::Fill),
+        // Let the native analytic quad own the silhouette. The grain stops one
+        // physical pixel inside it, so the rounded edge is anti-aliased once.
+        div().absolute().inset_0().child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, window, _| {
+                    let scale = window.scale_factor();
+                    let w = f32::from(bounds.size.width) * scale;
+                    let h = f32::from(bounds.size.height) * scale;
+                    if w < 4. || h < 4. {
+                        return;
+                    }
+                    let pad = px(1.0 / scale);
+                    let inner = Bounds::new(
+                        bounds.origin + point(pad, pad),
+                        bounds.size - size(pad * 2., pad * 2.),
+                    );
+                    let r = if pill {
+                        w.min(h) * 0.5
+                    } else {
+                        (12. * scale).min(w.min(h) * 0.5)
+                    };
+                    let _ = window.paint_image(
+                        inner,
+                        Corners::all(px((r - 1.) / scale)),
+                        grain(w, h),
+                        0,
+                        false,
+                    );
+                },
             )
+            .size_full(),
+        )
     }
 
     pub fn mark(self) -> Div {
@@ -151,6 +179,12 @@ pub fn ui_font(cx: &App) -> Font {
     } else {
         "Segoe UI"
     });
+    // Windows GPUI shapes the original OpenType outlines through DirectWrite.
+    face.features = FontFeatures(std::sync::Arc::new(vec![
+        ("kern".into(), 1),
+        ("tnum".into(), 1),
+        ("liga".into(), 1),
+    ]));
     face.fallbacks = Some(FontFallbacks::from_fonts(
         [
             "MiSans",
@@ -158,6 +192,7 @@ pub fn ui_font(cx: &App) -> Font {
             "Source Han Sans SC",
             "Noto Sans CJK SC",
             "Microsoft YaHei UI",
+            "Microsoft YaHei",
             "Segoe UI Symbol",
             "Segoe UI Emoji",
         ]

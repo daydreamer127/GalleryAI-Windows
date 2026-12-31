@@ -9,8 +9,13 @@ struct Slide {
 
 impl Slide {
     fn sample(self, now: Instant) -> f32 {
-        let t = (now.duration_since(self.start).as_secs_f32() / 0.245).min(1.);
-        self.from + (self.to - self.from) * t * t * (3. - 2. * t)
+        let t = now.duration_since(self.start).as_secs_f32();
+        // Closed form of a critically damped spring. No overshoot into the next slot.
+        if t >= 0.245 {
+            return self.to;
+        }
+        let x = t * 36.;
+        self.to + (self.from - self.to) * (1. + x) * (-x).exp()
     }
 }
 
@@ -102,4 +107,57 @@ fn shared_track_includes_padding_and_respects_fractional_width() {
         assert_eq!(hit_slot(x, 200.5, 3), slot);
     }
     assert_eq!(hit_slot(120., 240., 2), 1);
+}
+
+#[derive(Default)]
+pub struct Feedback {
+    pub hover: Option<(usize, Instant)>,
+    pub leave: Option<(usize, Instant, f32)>,
+    pub press: Option<(usize, Instant)>,
+}
+impl Feedback {
+    pub fn enter(&mut self, id: usize, inside: bool) {
+        let now = Instant::now();
+        if inside {
+            self.hover = Some((id, now));
+        } else if self.hover.is_some_and(|(n, _)| n == id) {
+            self.leave = Some((id, now, self.amount(id).0));
+            self.hover = None;
+        }
+    }
+    pub fn amount(&self, id: usize) -> (f32, f32) {
+        let progress = |t: Instant, ms: f32| (t.elapsed().as_secs_f32() * 1000. / ms).min(1.);
+        let lift = if let Some((_, t)) = self.hover.filter(|v| v.0 == id) {
+            1. - (1. - progress(t, 120.)).powi(3)
+        } else if let Some((_, t, v)) = self.leave.filter(|v| v.0 == id) {
+            v * (1. - progress(t, 120.)).powi(2)
+        } else {
+            0.
+        };
+        let down = self.press.filter(|v| v.0 == id).map_or(0., |(_, t)| {
+            let t = progress(t, 160.);
+            4. * t * (1. - t)
+        });
+        (lift, down)
+    }
+    pub fn moving(&self) -> bool {
+        self.hover.is_some_and(|v| v.1.elapsed().as_millis() < 120)
+            || self.leave.is_some_and(|v| v.1.elapsed().as_millis() < 120)
+            || self.press.is_some_and(|v| v.1.elapsed().as_millis() < 160)
+    }
+}
+
+#[test]
+fn spring_stays_in_bounds_and_settles() {
+    let t = Instant::now();
+    let track = Track::default();
+    track.position(0, t);
+    track.position(2, t);
+    let mut last = 0.;
+    for i in 0..=250 {
+        let (x, _) = track.position(2, t + std::time::Duration::from_millis(i));
+        assert!(x >= last && x <= 2.);
+        last = x;
+    }
+    assert_eq!(last, 2.);
 }

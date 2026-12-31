@@ -2,7 +2,10 @@ use super::*;
 use std::{cell::Cell, rc::Rc, time::Duration};
 #[derive(Default)]
 pub struct Studio {
-    pub highlight: Option<(usize, std::time::Instant)>,
+    pub feedback: motion::Feedback,
+    pub rails: [motion::Track; 4],
+    pub outgoing: Option<std::sync::Arc<RenderImage>>,
+    pub fade_start: Option<std::time::Instant>,
     pub hide_zoom: bool,
     pub large_tiles: bool,
     pub left: bool,
