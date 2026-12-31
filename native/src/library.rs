@@ -717,7 +717,7 @@ impl Gallery {
                                     .flex()
                                     .flex_col()
                                     .p_1()
-                                    .rounded_lg()
+                                    .rounded(px(crate::shape::MEDIUM))
                                     .cursor_pointer()
                                     .overflow_hidden()
                                     .bg(rgb(if selected { t.selected } else { t.panel }))
@@ -741,6 +741,7 @@ impl Gallery {
                                         .child(
                                             img(im.clone())
                                                 .size_full()
+                                                .rounded(px(crate::shape::SMALL))
                                                 .object_fit(ObjectFit::Contain),
                                         )
                                         .child(s.photo_badges(i)),
@@ -794,7 +795,7 @@ impl Gallery {
             .bg(rgb(self.theme.panel))
             .border_1()
             .border_color(rgba((self.theme.line << 8) | 0x88))
-            .rounded_2xl()
+            .rounded(px(crate::shape::LARGE))
             .p_3()
             .text_sm();
         d = d

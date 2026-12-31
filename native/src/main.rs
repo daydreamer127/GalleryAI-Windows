@@ -3,6 +3,7 @@ use gpui::prelude::FluentBuilder;
 mod assist;
 mod catalog;
 mod chrome;
+mod shape;
 mod color;
 mod composition;
 mod controls;
@@ -1007,7 +1008,7 @@ impl Gallery {
                         .rounded_full()
                         .shadow(t.depth(false))
                         .bg(t.enamel(accent, true))
-                        .child(t.frost(true)),
+                        .child(t.frost(f32::MAX)),
                 );
             }
             // One hit area and one moving surface. Labels never draw a hover background.
@@ -1046,6 +1047,7 @@ impl Gallery {
         let row = matches!(id, 100..=999_999);
         let (strength,pressure)=self.studio.feedback.amount(id);
         let pill=toolbar || matches!(id,980_000_001|980_000_002|980_000_021);
+        let radius = shape::button(pill, matches!(id, 3 | 900_000_000), pressure);
         let icon=match id {
             0|1_000_000_001=>Some("\u{eb9f}"),
             1|1_000_000_000=>Some("\u{e838}"),
@@ -1058,7 +1060,7 @@ impl Gallery {
         let accent = self.inspect.tint(t.accent, 10);
         div()
             .id(id)
-            .rounded(px(12.))
+            .rounded(px(radius))
             .px(px(if toolbar { 9. } else { 10. }))
             .py(px(6.))
             .text_sm()
@@ -1066,13 +1068,12 @@ impl Gallery {
             .relative()
             .font_weight(FontWeight::NORMAL)
             .when(!row || on, |d| {
-                d.rounded(px(12.))
-                    .bg(t.enamel(if on { accent } else { t.button }, on))
+                d.bg(t.enamel(if on { accent } else { t.button }, on))
                     .shadow(t.depth(false))
-                    .child(t.frost(pill))
+                    .child(t.frost(radius))
             })
             .when(pill, |d| {
-                d.rounded_full().flex_shrink_0()
+                d.flex_shrink_0()
             })
             .when((930_000_001..930_000_040).contains(&id), |d| {
                 d.flex_shrink_0()
@@ -1541,7 +1542,7 @@ impl Render for Gallery {
                                     .rounded_lg()
                                     .bg(rgb(t.stage))
                                     .when_some(photo, |d, pic| {
-                                        d.child(img(pic).size_full().object_fit(ObjectFit::Cover)).child(s.photo_badges(i))
+                                        d.child(img(pic).size_full().rounded(px(shape::SMALL)).object_fit(ObjectFit::Cover)).child(s.photo_badges(i))
                                     });
                                 div().h(px(h)).pb_1().child(
                                     s.btn(i + 1000, String::new(), i == s.index, cx)
@@ -2203,8 +2204,7 @@ impl Render for Gallery {
                                 self.btn(id + offset, caption.to_string(), false, cx)
                                     .flex_1()
                                     .min_w_0()
-                                    .text_center()
-                                    .rounded_xl(),
+                                    .text_center(),
                             )
                         }
                     }
@@ -2321,7 +2321,7 @@ impl Render for Gallery {
             .justify_center()
             .items_center()
             .bg(rgb(t.stage))
-            .rounded_2xl()
+            .rounded(px(shape::LARGE))
             .overflow_hidden();
         if movie {
             stage = stage.child(self.btn(950000018, "▶ 使用系统播放器播放".into(), true, cx))
@@ -2550,14 +2550,12 @@ impl Render for Gallery {
                         cx,
                     )
                     .text_center()
-                    .py_2()
-                    .rounded_2xl(),
+                    .py_2(),
                 )
                 .child(
                     self.btn(3, "导出 TIFF".into(), false, cx)
                         .text_center()
                         .py_2()
-                        .rounded_2xl()
                         .bg(rgb(t.selected)),
                 );
         }
@@ -2578,11 +2576,11 @@ impl Render for Gallery {
                 .flex().justify_center().child(
                     div().flex().items_center().rounded_full().px_1().py_1().gap_1()
                     .bg(rgba((t.panel<<8)|0xf2)).shadow(t.depth(true))
-                    .child(self.btn(980_000_001,"−".into(),false,cx).rounded_full())
-                    .child(self.btn(930_000_019,"100%".into(),self.view.active(),cx).text_center().min_w(px(61.)).rounded_full())
-                    .child(self.btn(980_000_002,"+".into(),false,cx).rounded_full())
-                    .when(room>286.,|d|d.child(self.btn(940_000_003,"适应窗口".into(),false,cx).rounded_full()))
-                    .when(room>410.,|d|d.child(self.btn(980_000_021,"分屏".into(),self.inspect.split,cx).rounded_full()))
+                    .child(self.btn(980_000_001,"−".into(),false,cx))
+                    .child(self.btn(930_000_019,"100%".into(),self.view.active(),cx).text_center().min_w(px(61.)))
+                    .child(self.btn(980_000_002,"+".into(),false,cx))
+                    .when(room>286.,|d|d.child(self.btn(940_000_003,"适应窗口".into(),false,cx)))
+                    .when(room>410.,|d|d.child(self.btn(980_000_021,"分屏".into(),self.inspect.split,cx)))
                     .when(room>540.,|d|d.when_some(self.cropped.as_ref().or(self.preview.as_ref()),|d,im|{
                         let size=im.size(0);
                         d.child(div().px_2().text_xs().text_color(rgb(t.muted)).child(format!("{} × {}",size.width.0,size.height.0)))

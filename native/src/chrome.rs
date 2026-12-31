@@ -1,4 +1,5 @@
 // Small GPUI surfaces only. No framebuffer capture or image filtering.
+use crate::shape;
 use crate::theme::Theme;
 
 use gpui::*;
@@ -70,7 +71,7 @@ impl Theme {
     pub fn matte(self) -> Div {
         div()
             .relative()
-            .rounded(px(19.))
+            .rounded(px(shape::LARGE_INCREASED))
             .border_1()
             .border_color(rgb(self.line))
             .shadow(self.depth(true))
@@ -82,8 +83,8 @@ impl Theme {
             .child(
                 div()
                     .absolute()
-                    .left(px(17.))
-                    .right(px(17.))
+                    .left(px(shape::LARGE_INCREASED))
+                    .right(px(shape::LARGE_INCREASED))
                     .top_0()
                     .h(px(1.))
                     .bg(rgba(if self.light { 0xffffffdd } else { 0xffffff16 })),
@@ -99,7 +100,7 @@ impl Theme {
         )
     }
 
-    pub fn frost(self, pill: bool) -> Div {
+    pub fn frost(self, radius: f32) -> Div {
         // Let the native analytic quad own the silhouette. The grain stops one
         // physical pixel inside it, so the rounded edge is anti-aliased once.
         div().absolute().inset_0().child(
@@ -117,14 +118,10 @@ impl Theme {
                         bounds.origin + point(pad, pad),
                         bounds.size - size(pad * 2., pad * 2.),
                     );
-                    let r = if pill {
-                        w.min(h) * 0.5
-                    } else {
-                        (12. * scale).min(w.min(h) * 0.5)
-                    };
+                    let r = shape::grain_radius(radius, scale, w, h);
                     let _ = window.paint_image(
                         inner,
-                        Corners::all(px((r - 1.) / scale)),
+                        Corners::all(px(r)),
                         grain(w, h),
                         0,
                         false,
@@ -146,7 +143,7 @@ impl Theme {
             .justify_center()
             .child(
                 div()
-                    .size(px(19.))
+                    .size(px(shape::LARGE_INCREASED))
                     .rounded_full()
                     .border_2()
                     .border_color(rgba(0xffffffed))
