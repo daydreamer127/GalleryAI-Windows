@@ -24,6 +24,40 @@ def source_tags(path):
             50778: [17], 50779: [21]}
 
 
+def read_lattice(path, n):
+    try:
+        with path.open("rb") as f:
+            if f.read(6) != b"\x93NUMPY":
+                return None
+            f.seek(0)
+            arr = np.load(f, allow_pickle=False)
+        if arr.shape == (n, n, n, 3) and arr.dtype == np.float32 and np.isfinite(arr).all():
+            return arr
+    except (OSError, ValueError, EOFError):
+        pass
+    return None
+
+
+def save_lattice(path, table):
+    # Optional cache. Concurrent workers must never share a temporary file.
+    from tempfile import NamedTemporaryFile
+    from contextlib import suppress
+    tmp = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            np.save(f, table, allow_pickle=False)
+        tmp.replace(path)
+        tmp = None
+    except OSError:
+        pass
+    finally:
+        if tmp is not None:
+            with suppress(OSError):
+                tmp.unlink()
+
+
 def load_cube(path, reader):
     path = Path(path).resolve()
     info = path.stat()
@@ -176,6 +210,17 @@ def integrate(repo):
     change(file, "@lru_cache(maxsize=8)\ndef read_cube", "def read_cube")
     change(file, "    return as_t(read_cube(path), dev)", """    from pipeline import load_cube
     return as_t(load_cube(path, read_cube), dev)""")
+    change("engines/film.py", """    if cache and cpath.is_file():
+        arr = np.load(cpath)
+        if arr.shape == (LATTICE_N, LATTICE_N, LATTICE_N, 3):""", """    if cache:
+        from pipeline import read_lattice
+        arr = read_lattice(cpath, LATTICE_N)
+        if arr is not None:""")
+    change("engines/film.py", """        cdir.mkdir(parents=True, exist_ok=True)
+        tmp = cpath.with_suffix(".tmp.npy")
+        np.save(tmp, lat)
+        os.replace(tmp, cpath)""", """        from pipeline import save_lattice
+        save_lattice(cpath, lat)""")
     # The fourth (donor) layer modulates development, not RGB light scatter.
     # Keep it in PreparedFilm.develop and restrict only the optical grid.
     change("engines/film_spatial.py", "exp_grid = prepared.exposure(pts).reshape(",

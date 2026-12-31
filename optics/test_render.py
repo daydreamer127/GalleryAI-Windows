@@ -92,3 +92,15 @@ with tempfile.TemporaryDirectory() as folder:
     replace_cube("0 nan 0")
     with np.testing.assert_raises(ValueError):
         arri.cube_t(cube, "cpu")
+
+from pipeline import read_lattice, save_lattice
+with tempfile.TemporaryDirectory() as folder:
+    path = Path(folder) / "film.npy"
+    data = np.ones((2, 2, 2, 3), np.float32)
+    save_lattice(path, data)
+    np.testing.assert_array_equal(read_lattice(path, 2), data)
+    save_lattice(path / "blocked.npy", data)
+    path.write_bytes(path.read_bytes()[:-4])
+    assert read_lattice(path, 2) is None
+    save_lattice(path, data * np.nan)
+    assert read_lattice(path, 2) is None
