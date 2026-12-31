@@ -1,6 +1,6 @@
 # Guangyu photo · P1 界面预览版
 
-适用于 Windows x64 v1.4.2。请将全量包解压到新目录，运行 GuangyuPhoto.exe。
+适用于 Windows x64 v1.5.0。请将全量包解压到新目录，运行 GuangyuPhoto.exe。
 
 ## 看图与选片
 

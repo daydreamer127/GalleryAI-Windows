@@ -15,7 +15,7 @@ try {
 } finally { Pop-Location }
 New-Item -ItemType Directory -Path out -Force | Out-Null
 Copy-Item native/target/x86_64-pc-windows-msvc/release/gallery-ai.exe out/GuangyuPhoto.exe
-Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.4.2.md out/
+Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.5.0.md out/
 Copy-Item licenses out/ -Recurse -Force
 New-Item -ItemType Directory -Path out/film -Force | Out-Null
 python raw/build.py win native/target/raw-build

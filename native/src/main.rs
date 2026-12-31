@@ -1018,7 +1018,7 @@ impl Gallery {
                         .rounded_full()
                         .shadow(t.depth(false))
                         .bg(t.enamel(accent, true))
-                        .child(t.frost(f32::MAX, None)),
+                        .child(t.frost(f32::MAX, None, 1.)),
                 );
             }
             // One hit area and one moving surface. Labels never draw a hover background.
@@ -1082,7 +1082,7 @@ impl Gallery {
             .font_weight(FontWeight::NORMAL)
             .when(!row || on || strength>0. || pressure>0., |d| {
                 d.shadow(t.depth(false))
-                    .child(t.frost(radius,Some(finish)))
+                    .child(t.frost(radius, Some(finish), (1. + strength * 0.45) * (1. - pressure * 0.68)))
             })
             .when(pill, |d| {
                 d.flex_shrink_0()

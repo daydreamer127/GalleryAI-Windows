@@ -136,15 +136,15 @@ impl Theme {
     }
 
     pub fn enamel(self, base: u32, selected: bool) -> Background {
-        let light = if self.light && !selected { 0.45 } else { 0.135 };
+        let light = if self.light && !selected { 0.31 } else { 0.084 };
         gradient(
-            180.,
+            158.,
             (mix(base, 0xffffff, light) << 8) | 255,
-            (mix(base, 0, 0.085) << 8) | 255,
+            (mix(base, 0, 0.044) << 8) | 255,
         )
     }
 
-    pub fn frost(self, radius: f32, face: Option<Background>) -> Div {
+    pub fn frost(self, radius: f32, face: Option<Background>, light: f32) -> Div {
         // Switches keep the native capsule. Buttons draw an analytic path.
         // Leave the antialiased silhouette clear of the noise texture.
         div().absolute().inset_0().child(
@@ -157,26 +157,22 @@ impl Theme {
                     if w < 4. || h < 4. {
                         return;
                     }
-                    if let Some(color) = face {
-                        window.paint_path(satin_path(bounds, radius), color);
-                    }
                     let pad = px(1.0 / scale);
                     let inner = Bounds::new(
                         bounds.origin + point(pad, pad),
                         bounds.size - size(pad * 2., pad * 2.),
                     );
                     let r = shape::grain_radius(radius, scale, w, h);
-                    // Keep the specular edge inside the silhouette, aligned to the pixel grid.
-                    let inset = px((r * 1.14).min(f32::from(inner.size.width) * 0.5));
-                    if inner.size.width > inset * 2. {
-                        let y = px((f32::from(inner.origin.y) * scale).round() / scale);
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(inner.origin.x + inset, y),
-                                size(inner.size.width - inset * 2., pad),
-                            ),
-                            rgba(if self.light { 0xffffff38 } else { 0xffffff1c }),
-                        ));
+                    if let Some(color) = face {
+                        // The outer contour and recessed face form a one-device-pixel bevel.
+                        let glint = if self.light { 115. } else { 49. };
+                        let rim = gradient(
+                            151.,
+                            0xffffff00 | (glint * light) as u32,
+                            if self.light { 0x211c373a } else { 0x04051083 },
+                        );
+                        window.paint_path(satin_path(bounds, radius), rim);
+                        window.paint_path(satin_path(inner, r), color);
                     }
                     let _ = window.paint_image(inner, Corners::all(px(r)), grain(w, h), 0, false);
                 },
