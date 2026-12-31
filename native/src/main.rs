@@ -5,6 +5,8 @@ mod catalog;
 mod chrome;
 mod shape;
 mod metal;
+mod looks;
+mod look_queue;
 mod color;
 mod composition;
 mod controls;
@@ -44,6 +46,7 @@ struct Gallery {
     extra_tools: bool,
     timeline: timeline::Timeline,
     studio: studio::Studio,
+    cards: looks::Cards,
     monitor_path: String,
     monitor_epoch: u64,
     inspect: inspect::Inspect,
@@ -198,6 +201,7 @@ impl Gallery {
             extra_tools: false,
             timeline: Default::default(),
             studio: Default::default(),
+            cards: Default::default(),
             monitor_path: String::new(),
             monitor_epoch: 0,
             lib: library::Library::new(cx),
@@ -851,6 +855,7 @@ impl Gallery {
                                     &edit,
                                     wide,
                                     format != 0,
+                                    None,
                                 )?;
                                 return if format == 3 {
                                     hdr::rebuild(&p, bytes, crop)
@@ -1369,6 +1374,7 @@ impl Gallery {
             }
             100..=999 => {
                 s.look = id - 100;
+                s.cards.retry(s.look);
                 s.settings.validate(&s.modes[s.engine].0, s.look);
             }
             1_000_000_000 => s.pick(1, cx),
@@ -1413,6 +1419,7 @@ impl Render for Gallery {
                 self.studio.fade_start=None;
             }
         }
+        self.sync_cards(window.scale_factor(),cx);
         let width = f32::from(window.viewport_size().width);
         let density = layout::density(width);
         let compact = density < 1.;
@@ -2298,18 +2305,11 @@ impl Render for Gallery {
                     .child(
                         uniform_list(
                             ("looks", self.engine),
-                            looks.len(),
-                            cx.processor(|s, range: std::ops::Range<usize>, _, cx| {
-                                range
-                                    .map(|i| {
-                                        div().h(px(42.)).child(s.btn(
-                                            100 + i,
-                                            s.modes[s.engine].2[i].1.clone(),
-                                            i == s.look,
-                                            cx,
-                                        ))
-                                    })
-                                    .collect::<Vec<_>>()
+                            if locked || looks.len()==1 {looks.len()} else {looks.len().div_ceil(2)},
+                            cx.processor(move |s, range: std::ops::Range<usize>, window, cx| {
+                                if locked || s.modes[s.engine].2.len()==1 {
+                                    range.map(|i|div().h(px(42.)).child(s.btn(100+i,s.modes[s.engine].2[i].1.clone(),i==s.look,cx))).collect::<Vec<_>>()
+                                } else {s.card_rows(range,window,cx)}
                             }),
                         )
                         .flex_1()

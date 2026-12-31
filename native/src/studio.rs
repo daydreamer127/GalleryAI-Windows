@@ -21,7 +21,7 @@ pub struct Studio {
     pub right: bool,
     pub paused: bool,
     pub running: bool,
-    pending: bool,
+    pub(crate) pending: bool,
     pub queued: bool,
     pub automatic: bool,
     pub version: u64,

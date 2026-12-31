@@ -72,7 +72,8 @@ with tempfile.TemporaryDirectory() as tmp:
         tag, w, h = struct.unpack("<4sII", worker.stdout.read(12))
         if tag == b"ERR2":
             raise ValueError(worker.stdout.read(w).decode())
-        assert tag == b"RGB2" and (w, h) == (320, 180)
+        small = operation == "preview" and (settings or {}).get("preview_edge") == "256"
+        assert tag == b"RGB2" and (w, h) == ((256, 144) if small else (320, 180))
         out = np.frombuffer(worker.stdout.read(w*h*6), dtype="<u2").reshape(h,w,3)
         print("session", mode, operation, round(time.monotonic()-start, 3), flush=True)
         return out
@@ -87,6 +88,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert diff.max() <= 8 and diff.mean() <= 1
                 if task == "preview":
                     np.testing.assert_array_equal(request(mode, task),pixels)
+                    for edge in ("256", "512"):
+                        card = request(mode, task, {"preview_edge": edge})
+                        assert card.dtype == np.uint16 and np.ptp(card) > 0
+                    np.testing.assert_array_equal(request(mode, task), pixels)
         manual = request("vivid","preview",params)
         np.testing.assert_array_equal(manual,tifffile.imread(tuned))
         adjusted = request("vivid", "preview", dict(params, grain="35", preview_edge="512"))

@@ -29,7 +29,7 @@ pub fn available() -> bool {
         })
 }
 
-struct Filter(Child);
+struct Filter(Child, Option<u64>, bool);
 impl Drop for Filter {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -45,12 +45,15 @@ impl Filter {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
+        // Older portable installs accept only complete RGB1 packets.
+        let supports_drafts =
+            std::fs::read_to_string(dir.join("filter.py")).is_ok_and(|s| s.contains("draft_id"));
         cmd.current_dir(dir)
             .args(["-I", "-B", "-u", "filter.py"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
-            .map(Self)
+            .map(|child| Self(child, None, supports_drafts))
     }
     fn exchange(&mut self, meta: &[u8], rgb: &[u8], size: usize) -> io::Result<Vec<u8>> {
         let input = self.0.stdin.as_mut().unwrap();
@@ -102,10 +105,18 @@ pub fn run(req: &serde_json::Value, rgb: &[u8], map_len: usize) -> io::Result<Ve
     if session.is_none() {
         *session = Some(Filter::start()?);
     }
-    let result = session
-        .as_mut()
-        .unwrap()
-        .exchange(&meta, rgb, rgb.len() + map_len);
+    crate::job::check()?;
+    let filter = session.as_mut().unwrap();
+    let id = req.get("draft_id").and_then(|v| v.as_u64());
+    let payload = if filter.2 && id.is_some() && id == filter.1 {
+        &[][..]
+    } else {
+        rgb
+    };
+    let result = filter.exchange(&meta, payload, rgb.len() + map_len);
+    if id.is_some() && result.is_ok() {
+        filter.1 = id;
+    }
     if result.is_err() {
         session.take();
     }
@@ -125,9 +136,12 @@ pub fn prepare_resources() {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
-        let _ = cmd.current_dir(dir)
+        let _ = cmd
+            .current_dir(dir)
             .args(["-I", "-B", "-X", "utf8", "vendor_assets.py"])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .status();
     });
 }

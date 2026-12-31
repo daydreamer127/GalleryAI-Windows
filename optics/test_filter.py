@@ -29,3 +29,26 @@ for bad in (good[:-1],good[:6],struct.pack("<4sIQ",b"RGB1",3,660000001)):
         continue
     raise AssertionError("bad frame accepted")
 print("RGB1 framing, invalid dimensions, lengths and truncation OK")
+
+
+def draft(token, pixels=b"", **changes):
+    req = dict(w=2, h=2, path="A.dng", engine="fuji", draft_id=token)
+    req.update(changes)
+    meta = json.dumps(req).encode()
+    return struct.pack("<4sIQ", b"RGB1", len(meta), len(pixels))+meta+pixels
+
+
+plane = bytes(range(24))
+first = draft(1, plane)
+reuse = draft(1, look="another")
+response = struct.pack("<4sQ", b"RGB1", 24)
+assert run(first+good+reuse, echo) == (response+plane+response+bytes(24)+response+plane)
+for stale in (draft(2), draft(1, path="B.dng"), draft(1, engine="arri"),
+              draft(1, w=1, h=4), draft(1, hdr=True), draft(1, w=385)):
+    assert run(first+stale, echo)[36:].startswith(b"ERR1")
+assert run(reuse, echo).startswith(b"ERR1")
+def mutate(req, img):
+    img[0] += 1
+    return img
+assert run(first+reuse, mutate) == (response+bytes([1])+plane[1:])*2
+print("Draft reuse, isolation, restart and stale frame rejection OK")

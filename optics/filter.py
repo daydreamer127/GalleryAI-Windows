@@ -18,6 +18,7 @@ def exact(stream, size):
 
 
 def serve(source, sink, process):
+    draft = None
     while True:
         prefix = source.read(1)
         if not prefix:
@@ -30,7 +31,22 @@ def serve(source, sink, process):
         try:
             req = json.loads(meta)
             w, h = req["w"], req["h"]
-            if type(w) is not int or type(h) is not int or min(w,h)<1 or w*h*6 != size:
+            if type(w) is not int or type(h) is not int or min(w,h)<1:
+                raise ValueError("invalid dimensions")
+            if "draft_id" in req:
+                token = req["draft_id"]
+                if type(token) is not int or token <= 0 or max(w, h) > 384 or req.get("hdr"):
+                    raise ValueError("invalid draft")
+                key = token, w, h, req["path"], req["engine"]
+                if size:
+                    if size != w*h*6:
+                        raise ValueError("invalid draft plane")
+                    draft = key, bytes(pixels)
+                elif draft is None or key != draft[0]:
+                    raise ValueError("unknown draft")
+                pixels = bytearray(draft[1])
+                size = len(pixels)
+            if w*h*6 != size:
                 raise ValueError("invalid RGB16 dimensions")
             lengths = [size]
             if req.get("hdr"):

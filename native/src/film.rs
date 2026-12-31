@@ -104,6 +104,38 @@ pub fn raw(p: &Path) -> bool {
             | "iiq"
     )
 }
+// One draft belongs to exactly one source, engine and calibration.
+pub struct Draft {
+    pub edge: u32,
+    pub id: u64,
+    pub image: Option<image::DynamicImage>,
+    pub prepared: Option<(serde_json::Value, Vec<u8>, Option<tempfile::TempDir>)>,
+}
+impl Draft {
+    // Cards stay in memory. Never encode, write EXIF or run full post edits.
+    fn paint(
+        &mut self,
+        look: &str,
+        custom: Option<&PathBuf>,
+        crop: crate::crop::Crop,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let (req, input, _) = self.prepared.as_mut().ok_or("缺少缩略图底片")?;
+        req["look"] = look.into();
+        req["custom"] = serde_json::json!(custom);
+        let bytes = crate::optics::run(req, input, 0)?;
+        let w = req["w"].as_u64().ok_or("无效宽度")? as u32;
+        let h = req["h"].as_u64().ok_or("无效高度")? as u32;
+        let data = bytes
+            .chunks_exact(2)
+            .map(|v| u16::from_le_bytes([v[0], v[1]]))
+            .collect();
+        let image = image::DynamicImage::ImageRgb16(
+            image::ImageBuffer::from_raw(w, h, data).ok_or("缩略图尺寸异常")?,
+        );
+        self.image = Some(crop.apply(image));
+        Ok(Vec::new())
+    }
+}
 pub fn render(
     p: &Path,
     e: &str,
@@ -117,6 +149,7 @@ pub fn render(
     edit: &crate::editor::Edit,
     wide: bool,
     jpeg: bool,
+    draft: Option<&mut Draft>,
 ) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let arri_p3 = settings.arri_p3(e);
     if arri_p3
@@ -157,7 +190,21 @@ pub fn render(
         } else {
             crate::jtl::render(p, l, preview, settings)?
         };
+        if let Some(d) = draft {
+            d.image = Some(crop.apply(result));
+            return Ok(Vec::new());
+        }
         return finish(result, false);
+    }
+    let custom = if e == "leica_llog" {
+        edit.logs.get(l)
+    } else {
+        None
+    };
+    if draft.as_ref().is_some_and(|d| d.prepared.is_some())
+        && let Some(d) = draft
+    {
+        return d.paint(l, custom, crop);
     }
     let dst = dst.filter(|_| crate::targets::accepts_target(e));
     for p in src.iter().chain(dst.iter()) {
@@ -231,7 +278,9 @@ pub fn render(
     {
         return Err("图像尺寸异常".into());
     }
-    let limit = crate::editor::SIZES[edit.size];
+    let limit = draft
+        .as_ref()
+        .map_or(crate::editor::SIZES[edit.size], |d| d.edge);
     let (w, h, proxy) = if preview && w.max(h) > limit {
         let scaled = |v: u32| ((v as u64 * limit as u64 / w.max(h) as u64) as u32).max(1);
         let (dw, dh) = (scaled(w), scaled(h));
@@ -245,19 +294,19 @@ pub fn render(
         (w, h, None)
     };
     let input = proxy.as_ref().map_or(rgb.as_ref(), |buf| buf.as_slice());
-    let custom = if e == "leica_llog" {
-        edit.logs.get(l)
-    } else {
-        None
-    };
     let (dst, _target_dir) = crate::targets::resolve(e, dst)?;
-    let req = serde_json::json!({
+    let mut req = serde_json::json!({
         "settings":settings.0, "path":std::path::absolute(p)?,
         "w":w, "h":h, "head":headroom, "wb":wb, "bias":bias, "ev100":ev100,
         "assets":std::env::current_exe()?.with_file_name("film").join("data"),
         "engine":e, "look":l, "src":std::path::absolute(src.as_ref().ok_or("缺少源 DCP")?)?,
         "dst":dst, "custom":custom, "srgb_input":!raw(p), "p3_input":arri_p3 && !raw(p), "wide":wide || hdr, "hdr":hdr
     });
+    if let Some(d) = draft {
+        req["draft_id"] = d.id.into();
+        d.prepared = Some((req, input.to_vec(), _target_dir));
+        return d.paint(l, custom, crop);
+    }
     let map_len = if hdr {
         (w / 2) as usize * (h / 2) as usize * 3
     } else {
@@ -393,7 +442,7 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
     Ok((crate::inspect::frame(rgba), display))
 }
 
-fn monitor(rgba: &image::RgbaImage, profile: &[u8]) -> Option<Pic> {
+pub(crate) fn monitor(rgba: &image::RgbaImage, profile: &[u8]) -> Option<Pic> {
     #[cfg(windows)]
     {
         unsafe extern "C" {
