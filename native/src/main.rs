@@ -20,6 +20,7 @@ mod jtl;
 mod library;
 mod local;
 mod lut;
+mod layout;
 mod metadata;
 mod optics;
 mod reduce;
@@ -1256,22 +1257,10 @@ impl Gallery {
 }
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let compact = f32::from(window.viewport_size().width) < 1120.;
         let width = f32::from(window.viewport_size().width);
-        let lw = if self.studio.widths[0] > 0. {
-            self.studio.widths[0].min(width * 0.27)
-        } else if compact {
-            180.
-        } else {
-            (width * 0.194).clamp(222., 310.)
-        };
-        let rw = if self.studio.widths[1] > 0. {
-            self.studio.widths[1].clamp(260., (width * 0.34).max(260.))
-        } else if compact {
-            266.
-        } else {
-            (width * 0.255).clamp(310., 390.)
-        };
+        let density = layout::density(width);
+        let compact = density < 1.;
+        let (lw, rw) = layout::rails(width, self.studio.widths);
         let short = f32::from(window.viewport_size().height) < 740.;
         let t = self.theme;
         self.inspect_preview(cx);
@@ -1388,7 +1377,7 @@ impl Render for Gallery {
                                     label
                                 };
                                 let photo = s.rail_thumbnail(i, cx);
-                                let h = if compact || short { 52. } else { 72. };
+                                let h = if short { 52. } else { 52. + 20. * density };
                                 let tile = div()
                                     .w(px((lw * 0.37).min(106.)))
                                     .h(px(h - 12.))
@@ -1428,7 +1417,7 @@ impl Render for Gallery {
             .flex_shrink_0()
             .overflow_y_scroll()
             .gap(px(if short { 5. } else { 8. }))
-            .p(px(if compact { 10. } else { 16. }));
+            .p(px(10. + 6. * density));
         let label = |n: usize| {
             self.profiles
                 .get(n.wrapping_sub(1))
@@ -2573,7 +2562,7 @@ impl Render for Gallery {
             .flex_shrink_0()
             .px_2()
             .py(px(if short { 4. } else { 7. }))
-            .gap(px(if compact { 4. } else { 7. }))
+            .gap(px(4. + 3. * density))
             .child(t.mark())
             .child(
                 div()
@@ -2729,7 +2718,7 @@ impl Render for Gallery {
             .flex()
             .flex_col()
             .gap(px(if short { 7. } else { 10. }))
-            .p(px(if compact || short { 8. } else { 14. }))
+            .p(px(if short { 8. } else { 8. + 6. * density }))
             .bg(t.backdrop(self.inspect.tint(t.background, 3)))
             .text_color(rgb(t.text))
             .font_family("Microsoft YaHei UI")
