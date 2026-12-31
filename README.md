@@ -4,7 +4,7 @@ Guangyu photo 是一款由社区维护的 Windows 照片管理与 RAW 显影应�
 
 [下载 Windows x64 完整版](https://github.com/daydreamer127/Guangyu-photo/releases/download/v1.5.0/GuangyuPhoto-1.5.0-Windows-x64.zip) · [安装与升级说明](RELEASE-1.5.0.md) · [混合许可](MIXED-LICENSES.md)
 
-![Guangyu photo v1.4.1 主界面](docs/images/main-window.png)
+![Guangyu photo v1.5.0 主界面](docs/images/main-window.png)
 
 *Windows 深色模式下的显影工作区。中央显示示例原图，右侧可查看 RGB 直方图并选择 JTL 风格。*
 
