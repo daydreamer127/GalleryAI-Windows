@@ -159,16 +159,8 @@ impl Edit {
     pub fn decode_input(&self, path: &Path) -> Result<DynamicImage> {
         let im = if film::raw(path) {
             let b = film::decode_file(path, if self.auto_wb { "auto" } else { "camera" }, true)?;
-            if b.len() < 24 || &b[..4] != b"RAW1" {
-                return Err("RAW 解码失败".into());
-            }
-            let w = u32::from_le_bytes(b[4..8].try_into()?);
-            let h = u32::from_le_bytes(b[8..12].try_into()?);
-            let count = w as u64 * h as u64;
-            if count == 0 || count > 110_000_000 || b.len() as u64 != 24 + 6 * count {
-                return Err("RAW 尺寸异常".into());
-            }
-            let data = b[24..]
+            let (w,h)=(b.width,b.height);
+            let data=b.pixels()
                 .chunks_exact(2)
                 .map(|a| {
                     (encode(u16::from_le_bytes([a[0], a[1]]) as f32 / 65535.) * 65535.).round()

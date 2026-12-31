@@ -76,3 +76,19 @@ if len(sys.argv) == 4:
             if engine == "fuji_x100vi" and look["id"] == "provia":
                 assert np.array_equal(image, invoke(req))
             print(engine, look["id"], image.mean(), flush=True)
+
+# A persistent worker must notice a replacement even across camera engines.
+from anycam.engines import arri, llog
+with tempfile.TemporaryDirectory() as folder:
+    cube = Path(folder) / "local.cube"
+    def replace_cube(row):
+        tmp = cube.with_suffix(".tmp")
+        tmp.write_text("LUT_3D_SIZE 2\n" + (row + "\n") * 8)
+        tmp.replace(cube)
+    replace_cube("0 0 0")
+    assert arri.cube_t(cube, "cpu").sum().item() == 0
+    replace_cube("1 1 1")
+    assert llog.cube_t(cube, "cpu").sum().item() == 24
+    replace_cube("0 nan 0")
+    with np.testing.assert_raises(ValueError):
+        arri.cube_t(cube, "cpu")

@@ -10,13 +10,17 @@ fn hide(cmd: &mut Command) {
     let _ = cmd;
 }
 // Share one bounded linear frame between the viewer and editor; never pin thumbnails.
-pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync::Arc<Vec<u8>>> {
+pub fn decode_file(
+    path: &Path,
+    mode: &str,
+    cache: bool,
+) -> io::Result<std::sync::Arc<crate::reduce::Decoded>> {
     type Entry = (
         PathBuf,
         String,
         u64,
         std::time::SystemTime,
-        std::sync::Arc<Vec<u8>>,
+        std::sync::Arc<crate::reduce::Decoded>,
     );
     static LAST: std::sync::Mutex<Option<Entry>> = std::sync::Mutex::new(None);
     let meta = path.metadata()?;
@@ -53,17 +57,13 @@ pub fn decode_file(path: &Path, mode: &str, cache: bool) -> io::Result<std::sync
             "超高像素 RAW 可用内存不足，请关闭其他应用后重试",
         ));
     }
-    let magic = if modern { b"RAW2" } else { b"RAW1" };
-    if !out.status.success()
-        || out.stdout.len() < if modern { 44 } else { 24 }
-        || &out.stdout[..4] != magic
-    {
+    if !out.status.success() {
         return Err(io::Error::other("RAW 解码失败"));
     }
-    let data = std::sync::Arc::new(out.stdout);
+    let data = std::sync::Arc::new(crate::reduce::Decoded::parse(out.stdout, modern)?);
     if cache {
         let budget = raw_budget();
-        *LAST.lock().unwrap() = (data.len() <= budget).then(|| {
+        *LAST.lock().unwrap() = (data.bytes.len() <= budget).then(|| {
             (
                 path.to_owned(),
                 mode.to_owned(),
@@ -159,6 +159,7 @@ pub fn render(
         };
         return finish(result, false);
     }
+    let dst = dst.filter(|_| crate::targets::accepts_target(e));
     for p in src.iter().chain(dst.iter()) {
         if !crate::profile(p) {
             return Err("DCP 不可用，请重新导入".into());
@@ -173,14 +174,18 @@ pub fn render(
     let (mut bias, mut headroom) = (if raw(p) { 0f32 } else { -0.935 }, 1f32);
     let mut ev100 = None;
     let mut wb = [1f32; 3];
-    let mut raw_data = None;
-    let (w, h, rgb) = if raw(p) {
+    let raw_data = if raw(p) {
         let mode = match settings.0.get("adaptive").map(String::as_str) {
             Some("low" | "medium" | "high") => "anycam-adaptive",
             _ => "anycam",
         };
-        let b = raw_data.insert(decode_file(p, mode, true)?);
-        let offset = {
+        Some(decode_file(p, mode, true)?)
+    } else {
+        None
+    };
+    let (w, h, rgb) = if let Some(frame) = raw_data.as_ref() {
+        let b = &frame.bytes;
+        {
             let read = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
             bias = read(24);
             headroom = read(28);
@@ -194,14 +199,15 @@ pub fn render(
             if ev.is_finite() {
                 ev100 = Some(ev);
             }
-            44
-        };
+        }
         for i in 0..3 {
             wb[i] = f32::from_le_bytes(b[12 + i * 4..16 + i * 4].try_into()?)
         }
-        let w = u32::from_le_bytes(b[4..8].try_into()?);
-        let h = u32::from_le_bytes(b[8..12].try_into()?);
-        (w, h, std::borrow::Cow::Borrowed(&b[offset..]))
+        (
+            frame.width,
+            frame.height,
+            std::borrow::Cow::Borrowed(frame.pixels()),
+        )
     } else {
         let im = crate::crop::working(p, arri_p3)?.to_rgb16();
         let v = im
@@ -226,15 +232,19 @@ pub fn render(
         return Err("图像尺寸异常".into());
     }
     let limit = crate::editor::SIZES[edit.size];
-    let (w, h, rgb) = if preview && w.max(h) > limit {
-        // Average the linear sensor samples before running the full film pipeline.
+    let (w, h, proxy) = if preview && w.max(h) > limit {
         let scaled = |v: u32| ((v as u64 * limit as u64 / w.max(h) as u64) as u32).max(1);
         let (dw, dh) = (scaled(w), scaled(h));
-        let reduced = crate::reduce::linear(&rgb, w, h, dw, dh);
-        (dw, dh, std::borrow::Cow::Owned(reduced))
+        crate::job::check()?;
+        let buf = match raw_data.as_ref() {
+            Some(frame) => frame.proxy(dw, dh, raw_budget()),
+            None => std::sync::Arc::new(crate::reduce::linear(&rgb, w, h, dw, dh)),
+        };
+        (dw, dh, Some(buf))
     } else {
-        (w, h, rgb)
+        (w, h, None)
     };
+    let input = proxy.as_ref().map_or(rgb.as_ref(), |buf| buf.as_slice());
     let custom = if e == "leica_llog" {
         edit.logs.get(l)
     } else {
@@ -253,8 +263,10 @@ pub fn render(
     } else {
         0
     };
-    let bytes = crate::optics::run(&req, &rgb, map_len)?;
-    let (pixels, gain) = bytes.split_at(rgb.len());
+    crate::job::check()?;
+    let bytes = crate::optics::run(&req, input, map_len)?;
+    let (pixels, gain) = bytes.split_at(input.len());
+    drop(proxy);
     drop(rgb);
     drop(raw_data);
     let (x, y, cw, ch) = crop.bounds(w, h);
@@ -350,16 +362,9 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
             small = crate::crop::manage(small, profile.as_deref(), false)?;
             return Ok(small.into_rgba8());
         }
-        let b = decode_file(path, "camera", managed)?;
-        let w = u32::from_le_bytes(b[4..8].try_into()?);
-        let h = u32::from_le_bytes(b[8..12].try_into()?);
-        if w == 0
-            || h == 0
-            || w as u64 * h as u64 > 110000000
-            || b.len() != 24 + w as usize * h as usize * 6
-        {
-            return Err("RAW 尺寸异常".into());
-        }
+        let frame = decode_file(path, "camera", managed)?;
+        let (w, h) = (frame.width, frame.height);
+        let b = frame.pixels();
         let long = w.max(h);
         let dim = |v: u32| ((v as u64 * long.min(limit) as u64 / long as u64) as u32).max(1);
         let (dw, dh) = (dim(w), dim(h));
@@ -370,7 +375,9 @@ pub fn preview_pair(path: &Path, limit: u32, managed: bool) -> Result<(Pic, Opti
                 .collect()
         });
         Ok(image::RgbaImage::from_fn(dw, dh, |x, y| {
-            let offset = 24 + ((y * h / dh * w + x * w / dw) * 6) as usize;
+            let row = u64::from(y) * u64::from(h) / u64::from(dh);
+            let col = u64::from(x) * u64::from(w) / u64::from(dw);
+            let offset = (row * u64::from(w) + col) as usize * 6;
             let channel =
                 |i: usize| lut[u16::from_le_bytes([b[offset + i], b[offset + i + 1]]) as usize];
             image::Rgba([channel(0), channel(2), channel(4), 255])

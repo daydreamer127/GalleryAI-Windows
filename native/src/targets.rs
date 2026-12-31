@@ -1,6 +1,19 @@
 // Optional, release-specific targets. Manual targets always take precedence.
 use std::{io, path::PathBuf};
 
+pub fn accepts_target(engine: &str) -> bool {
+    matches!(
+        engine,
+        "fuji_x100vi"
+            | "hasselblad_x2d"
+            | "leica_m9"
+            | "leica_m10r"
+            | "leica_m240p"
+            | "nikonz8"
+            | "oppo_x9u_master"
+    )
+}
+
 pub fn profile(engine: &str) -> Option<(&'static str, &'static [u8])> {
     match engine {
         #[cfg(bundled_targets)]

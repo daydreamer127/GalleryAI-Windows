@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-PerryLink-GPLNC-1.0
 """Gallery desktop input, local look files, finishing and HDR output."""
 import struct
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +22,25 @@ def source_tags(path):
     return {50721: pairs(np.linalg.inv(primaries)),
             50964: pairs(cat_bradford(XYZ_D65, XYZ_D50) @ primaries),
             50778: [17], 50779: [21]}
+
+
+def load_cube(path, reader):
+    path = Path(path).resolve()
+    info = path.stat()
+    if info.st_size > 128 << 20:
+        raise ValueError("LUT 文件过大")
+    return _cached_cube(path, reader, info.st_size, info.st_mtime_ns, info.st_ino)
+
+
+@lru_cache(maxsize=8)
+def _cached_cube(path, reader, size, modified, inode):
+    table = binary_cube(path)
+    if table is None:
+        table = reader(path)
+        n = table.shape[0]
+        if not 2 <= n <= 129 or table.shape != (n, n, n, 3) or not np.isfinite(table).all():
+            raise ValueError(f"无效的 LUT 数据 {path}")
+    return table
 
 
 def binary_cube(path):
@@ -153,9 +173,9 @@ def integrate(repo):
            "    from arri_assets import display_file\n    disp_t = cube_t(display_file(root, display), dev)")
     change(file, "    for line in Path(path).read_text().splitlines():",
            "    for line in Path(path).read_text(encoding='utf-8-sig').splitlines():")
-    change(file, "    return as_t(read_cube(path), dev)", """    from pipeline import binary_cube
-    table = binary_cube(path)
-    return as_t(read_cube(path) if table is None else table, dev)""")
+    change(file, "@lru_cache(maxsize=8)\ndef read_cube", "def read_cube")
+    change(file, "    return as_t(read_cube(path), dev)", """    from pipeline import load_cube
+    return as_t(load_cube(path, read_cube), dev)""")
     # The fourth (donor) layer modulates development, not RGB light scatter.
     # Keep it in PreparedFilm.develop and restrict only the optical grid.
     change("engines/film_spatial.py", "exp_grid = prepared.exposure(pts).reshape(",

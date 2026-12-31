@@ -758,14 +758,8 @@ impl Gallery {
         let e = e.clone();
         let l = looks[self.look].0.clone();
         let get = |n: usize| self.profiles.get(n.wrapping_sub(1)).cloned();
-        let (src, dst) = (
-            get(self.source),
-            if e == "leica_llog" {
-                None
-            } else {
-                get(self.target)
-            },
-        );
+        let src = get(self.source);
+        let dst = get(self.target);
         let settings = self.settings.clone();
         let crop = self.crop;
 
@@ -2020,7 +2014,7 @@ impl Render for Gallery {
                                 self.source == *i,
                                 cx,
                             ));
-                        if e != "leica_llog" {
+                        if targets::accepts_target(e) {
                             right = right.child(self.btn(
                                 972_000_000 + *i,
                                 "设为目标".into(),
@@ -2036,7 +2030,7 @@ impl Render for Gallery {
                     .child(self.btn(5, format!("源 DCP · {}", label(self.source)), false, cx));
                 if e == "leica_llog" {
                     right = right.child(section("BT.2020 · L-Log → Rec.709".into()));
-                } else {
+                } else if targets::accepts_target(e) {
                     let default_target = match e.as_str() {
                         "nikonz8" => Some("Z8 · 自动查找 Adobe Standard"),
                         "fuji_x100vi" => Some("富士 · 自动匹配"),
