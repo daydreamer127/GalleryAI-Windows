@@ -22,7 +22,7 @@ fn grain() -> std::sync::Arc<RenderImage> {
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 let c = if seed & 1 == 0 { 255 } else { 0 };
-                image::Rgba([c, c, c, 5 + ((seed >> 16) % 12) as u8])
+                image::Rgba([c, c, c, 1 + ((seed >> 16) % 5) as u8])
             });
             std::sync::Arc::new(RenderImage::new([image::Frame::new(image)]))
         })
@@ -87,13 +87,15 @@ impl Theme {
     }
 
     pub fn frost(self, pill: bool) -> Div {
+        // Keep the grain inside the face even on narrow labels and high DPI screens.
         div()
+            .overflow_hidden()
             .absolute()
             .inset_0()
             .rounded_xl()
             .when(pill, |d| d.rounded_full())
             .border_1()
-            .border_color(rgba(if self.light { 0xffffff80 } else { 0xffffff27 }))
+            .border_color(rgba(if self.light { 0xffffff58 } else { 0xffffff18 }))
             .child(
                 img(grain())
                     .absolute()
@@ -101,7 +103,7 @@ impl Theme {
                     .size_full()
                     .rounded_xl()
                     .when(pill, |d| d.rounded_full())
-                    .object_fit(ObjectFit::Cover),
+                    .object_fit(ObjectFit::Fill),
             )
     }
 

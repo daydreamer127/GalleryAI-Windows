@@ -998,50 +998,37 @@ impl Gallery {
                         .child(t.frost(true)),
                 );
             }
-            for (i, &(id, title)) in chunk.iter().enumerate() {
-                let coverage = if selected {
-                    (1. - (pos - i as f32).abs()).max(0.)
-                } else {
-                    0.
-                };
-                let ink = chrome::mix(t.text, t.on_accent, coverage);
-                row = row.child(
-                    self.button_face(id, title.into(), false, Some(ink), cx)
-                        .flex_1()
-                        .min_w_0()
-                        .px_1()
-                        .text_center()
-                        .rounded_full()
-                        .when(
-                            matches!(group, SwitchGroup::Display | SwitchGroup::Engines),
-                            |d| d.text_xs(),
-                        ),
-                );
+            // One hit area and one moving surface. Labels never draw a hover background.
+            for (i, &(_, title)) in chunk.iter().enumerate() {
+                let covered = selected && (pos - i as f32).abs() <= 0.5;
+                row = row.child(div().flex_1().min_w_0().px_1().py(px(7.))
+                    .text_center().text_sm().font_weight(FontWeight::NORMAL)
+                    .text_color(rgb(if covered { t.on_accent } else { t.text }))
+                    .when(matches!(group, SwitchGroup::Display | SwitchGroup::Engines), |d| d.text_xs())
+                    .child(div().truncate().child(title.to_owned())));
             }
+            let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
+            let measured = bounds.clone();
+            let ids: Vec<_> = chunk.iter().map(|item| item.0).collect();
             stack = stack.child(
-                div()
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .p(px(3.))
+                div().on_children_prepainted(move |children, _, _| measured.set(children.first().copied()))
+                    .id(("switch-track", ids[0]))
+                    .flex_shrink_0().rounded_full().p(px(3.)).cursor_pointer()
                     .bg(rgb(if t.light { 0xdadbe6 } else { 0x191a22 }))
-                    .child(row),
+                    .child(row)
+                    .on_click(cx.listener(move |s, event: &ClickEvent, window, cx| {
+                        let Some(rect) = bounds.get() else { return };
+                        let i = motion::hit_slot((event.position().x - rect.origin.x).into(), rect.size.width.into(), ids.len());
+                        if line * columns + i != active || (group == SwitchGroup::Editor && s.output) {
+                            Self::activate_control(s, ids[i], window, cx);
+                        }
+                    })),
             );
         }
         stack
     }
 
     fn btn(&self, id: usize, label: String, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        self.button_face(id, label, on, None, cx)
-    }
-
-    fn button_face(
-        &self,
-        id: usize,
-        label: String,
-        on: bool,
-        segment: Option<u32>,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
         let t = self.theme;
         let toolbar = matches!(id, 0..=4 | 9 | 940_000_000..=940_000_009 | 940_000_013..=940_000_015 | 940_000_017..=940_000_018 | 930_000_019 | 900_000_000..=900_000_002);
         let row = matches!(id, 100..=999_999);
@@ -1054,317 +1041,301 @@ impl Gallery {
             .text_sm()
             .cursor_pointer()
             .relative()
-            .font_weight(FontWeight::MEDIUM)
-            .when(segment.is_none() && (!row || on), |d| {
+            .font_weight(FontWeight::NORMAL)
+            .when(!row || on, |d| {
                 d.rounded_xl()
                     .bg(t.enamel(if on { accent } else { t.button }, on))
                     .shadow(t.depth(false))
                     .child(t.frost(toolbar))
             })
-            .when(toolbar && segment.is_none(), |d| {
+            .when(toolbar, |d| {
                 d.rounded_full().flex_shrink_0()
             })
             .when((930_000_001..930_000_040).contains(&id), |d| {
                 d.flex_shrink_0()
             })
             .when(id == 940_000_015, |d| d.max_w(px(210.)))
-            .text_color(rgb(segment.unwrap_or(if on {
-                t.on_accent
-            } else {
-                t.text
-            })))
-            .when(segment.is_none(), |d| {
-                d.hover(move |d| {
-                    d.bg(t.enamel(t.hover, false))
-                        .text_color(rgb(t.text))
-                        .shadow(t.depth(false))
-                })
-                .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)).shadow_none())
-            })
-            .when(segment.is_some(), |d| d.hover(|d| d.bg(rgba(0xffffff10))))
-            .when(!label.is_empty(), |d| {
-                d.child(div().truncate().child(label))
-            })
-            .on_click(cx.listener(move |s, _, window, cx| {
-                window.focus(&s.focus);
-                if id!=950000017{s.lib.confirm=None}
-                if id!=950000009{s.lib.clear=false}
-                if id==960_000_018{s.studio.invalidate();s.msg="已请求取消显影".into();cx.notify();return}
-                if s.busy {return;}
-                if id==4 || id==950000000 || id==920_000_001{s.studio.invalidate()}
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
-                    s.msg = "参数已修改，请重新预览".into();
-                }
-                match id {
-                    970_000_000..=972_999_999=>s.assist_action(id,cx),
-                    960_000_000..=960_000_013=>s.recall(id-960_000_000,cx),
-                    960_000_014=>{if s.timeline.copy(){s.persist_recipe();s.msg="已保存虚拟副本".into()}else{s.msg="每张照片最多保存 12 个副本".into()}},
-                    960_000_015=>{s.studio.paused=!s.studio.paused;if !s.studio.paused{s.schedule_preview(cx)}else{s.studio.invalidate()}},
-                    960_000_016=>s.studio.left=!s.studio.left,
-                    960_000_017=>s.studio.right=!s.studio.right,
-                    980_000_012 => {
-                        s.lib.ai=false;s.studio.right=false;s.studio.camera=true;
-                        s.output=false;
-                        if s.profiles.is_empty() {s.pick(2,cx)}
-                    }
-                    980_000_011 => s.studio.toolbar=!s.studio.toolbar,
-                    980_000_004 => s.studio.engines=!s.studio.engines,
-                    980_000_005 => s.studio.curves=!s.studio.curves,
-                    980_000_006 => s.studio.hsl=!s.studio.hsl,
-                    980_000_007 => s.studio.camera=!s.studio.camera,
-                    980_000_008..=980_000_010 if s.modes[s.engine].0=="arri_logc3" => {
-                        let mode=["classic","natural","hdr"][id-980_000_008];
-                        s.settings.0.insert("arri_display".into(),mode.into());
-                        s.remember();
-                        s.schedule_preview(cx);
-                    }
-                    980_000_000 => s.studio.filters = !s.studio.filters,
-                    980_000_001 => s.view.step_zoom(-1.),
-                    980_000_002 => s.view.step_zoom(1.),
-                    980_000_003 => {
-                        s.lib.grid=false;
-                        s.lib.ai=false;
-                        s.studio.right=false;
-                        if s.cropping { s.cropping=false; s.update_crop(cx); s.schedule_preview(cx); }
-                    }
-                    940_000_018 => s.extra_tools = !s.extra_tools,
-                    940_000_017 => {
-                        if let Err(err) = s.theme.toggle() {
-                            s.msg = format!("主题已切换，保存失败 · {err}");
-                        }
-                    }
-                    930_000_000..=930_000_099 => {
-                        let n = id - 930_000_000;
-                        match n {
-                            0 | 40 => {
-                                if s.ordinary != (n == 0) {
-                                    s.result = None;
-                                    s.proof = None;
-                                    s.before = true;
-                                    if let Some(p) = s.photos.get(s.index).cloned() {s.request(p,cx)}
-                                }
- s.ordinary=n==0;
-                                s.output = false;
-                                s.cropping = false;
-                                s.update_crop(cx)
-                            }
-                            1 => {
-                                s.output = !s.output;
-                                s.cropping = false;
-                                s.update_crop(cx)
-                            }
-                            2 => s.edit.auto = !s.edit.auto,
-                            3 => s.edit.auto_wb = !s.edit.auto_wb,
-                            4 => s.edit.look = (s.edit.look + 1) % 6,
-                            5 => s.edit.profile = (s.edit.profile + 1) % (s.profiles.len() + 1),
-                            6 => s.pick(3, cx),
-                            7 => {
-                                if let Some(file) = s.edit.cube.take() {
-                                    s.assist.invalidate();s.cubes.retain(|v| *v != file);
-                                    s.store_library(false)
-                                }
-                            }
-                            33 => {
-                                let next = s.edit.cube.as_ref()
-                                    .and_then(|p| s.cubes.iter().position(|v| v == p))
-                                    .map_or(0, |i| i + 1);
-                                s.edit.cube = s.cubes.get(next).cloned()
-                            }
-                            8 => s.edit.skin = !s.edit.skin,
-                            9 => {
-                                s.edit.size = (s.edit.size + 1) % 4;
-                                for (_, im,screen) in s.cache.drain(..) {if let Some(im)=screen{cx.drop_image(im,None)}
-                                    cx.drop_image(im, None)
-                                }
-                                if let Some(p) = s.photos.get(s.index).cloned() {
-                                    s.proof = None;
-                                    s.result = None;
-                                    s.before = true;
-                                    s.request(p, cx)
-                                }
-                            }
-                            10 => s.edit.p3 = !s.edit.p3,
-                            11 => s.edit.exif = !s.edit.exif,
-                            12 => s.export(false, false, false, 1, cx),
-                            13 => s.export(false, false, false, 2, cx),
-                            14 => s.export(false, false, false, 3, cx),
-                            15 => s.pick(4, cx),
-                            16 => {
-                                let (e, _, looks) = &s.modes[s.engine];
-                                let l = &looks[s.look].0;
-                                s.msg =
-                                    editor::check(e, l, s.edit.logs.contains_key(l), s.settings.arri_p3(e))
-                                        .unwrap_or_else(|e| e.to_string());
-                                if e == "leica_llog" {
-                                    if let Some(p) = s.edit.logs.get(l) {
-                                        if let Err(err) = editor::library(p) {
-                                            s.msg = err.to_string()
-                                        }
-                                    }
-                                }
-                            }
-                            17 => {
-                                s.edit.grade=Default::default();s.edit.region=0;s.edit.local=local::DEFAULT;s.edit.zones=[0;3];s.edit.values = editor::Edit::default().values;
-                                s.edit.auto = false;
-                                s.edit.look = 0;
-                                s.edit.cube = None;
-                                s.edit.profile = 0;
-                                s.edit.skin = true;
-                                s.edit.auto_wb = false
-                            }
-                            18 => {
-                                s.edit.logs.remove(&s.modes[s.engine].2[s.look].0);
-                                s.store_library(true);
-                            }
-                            32 => s.fine = !s.fine,
-                            19 => s.view.actual(),
-                            74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。HDR 保留原生增益图"}else{"保留原版胶片输出"}.into();}
+            .text_color(rgb(if on { t.on_accent } else { t.text }))
+            .hover(move |d| d.bg(t.enamel(t.hover, false)).text_color(rgb(t.text)).shadow(t.depth(false)))
+            .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)).shadow_none())
+            .when(!label.is_empty(), |d| d.child(div().truncate().child(label)))
+            .on_click(cx.listener(move |s, _, window, cx| Self::activate_control(s, id, window, cx)))
+    }
 
-                            77=>s.edit.grade.channel=(s.edit.grade.channel+1)%4,
-                            78=>s.edit.grade.band=(s.edit.grade.band+1)%8,
-                            79=>s.edit.grade.curves[s.edit.grade.channel]=grading::ID,
-                            96=>s.edit.grade.hsl[s.edit.grade.band]=[0;3],
-                            80..=95=>{
-                                let g=&mut s.edit.grade;
-                                let (v,min)=if n<90{(&mut g.curves[g.channel][(n-80)/2],0)}else{(&mut g.hsl[g.band][(n-90)/2],-100)};
-                                let step=if s.fine{1}else{5};
-                                *v=(*v+if n%2==0{-step}else{step}).clamp(min,100);
-                            }
-                            75=>s.edit.linear_ev=!s.edit.linear_ev,
-                            60=>s.edit.region=(s.edit.region+1)%local::MODES.len(),
-                            61=>{s.edit.local=local::DEFAULT;s.edit.region=0;}
-                            62..=73=>{
-                                let i=(n-62)/2;
-                                let step=if s.fine{1}else{10};
-                                s.edit.local[i]=local::bounds(i,s.edit.local[i]+if n%2==0{-step}else{step});
-                            }
-                            50..=55=>{
-                                let v=&mut s.edit.zones[(n-50)/2];
-                                let step=if s.fine{1}else{10};
-                                *v=(*v+if n%2==0{-step}else{step}).clamp(-100,100);
-                            }
-                            20..=31 => {
-                                let i = (n - 20) / 2;
-                                let step = if i != 0 && s.fine { 1 } else { 10 };
-                                let delta = if n % 2 == 0 { -step } else { step };
-                                s.edit.values[i] = (s.edit.values[i] + delta).clamp(
-                                        if i == 0 { -400 } else { 0 },
-                                        [400, 200, 200, 100, 100, 100][i],
-                                    )
-                            }
-                            _ => (),
+    fn activate_control(s: &mut Self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&s.focus);
+        if id!=950000017{s.lib.confirm=None}
+        if id!=950000009{s.lib.clear=false}
+        if id==960_000_018{s.studio.invalidate();s.msg="已请求取消显影".into();cx.notify();return}
+        if s.busy {return;}
+        if id==4 || id==950000000 || id==920_000_001{s.studio.invalidate()}
+        if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|930_000_002..=930_000_009|930_000_017..=930_000_018|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033) && s.result.is_some() {
+            s.msg = "参数已修改，请重新预览".into();
+        }
+        match id {
+            970_000_000..=972_999_999=>s.assist_action(id,cx),
+            960_000_000..=960_000_013=>s.recall(id-960_000_000,cx),
+            960_000_014=>{if s.timeline.copy(){s.persist_recipe();s.msg="已保存虚拟副本".into()}else{s.msg="每张照片最多保存 12 个副本".into()}},
+            960_000_015=>{s.studio.paused=!s.studio.paused;if !s.studio.paused{s.schedule_preview(cx)}else{s.studio.invalidate()}},
+            960_000_016=>s.studio.left=!s.studio.left,
+            960_000_017=>s.studio.right=!s.studio.right,
+            980_000_012 => {
+                s.lib.ai=false;s.studio.right=false;s.studio.camera=true;
+                s.output=false;
+                if s.profiles.is_empty() {s.pick(2,cx)}
+            }
+            980_000_011 => s.studio.toolbar=!s.studio.toolbar,
+            980_000_004 => s.studio.engines=!s.studio.engines,
+            980_000_005 => s.studio.curves=!s.studio.curves,
+            980_000_006 => s.studio.hsl=!s.studio.hsl,
+            980_000_007 => s.studio.camera=!s.studio.camera,
+            980_000_008..=980_000_010 if s.modes[s.engine].0=="arri_logc3" => {
+                let mode=["classic","natural","hdr"][id-980_000_008];
+                s.settings.0.insert("arri_display".into(),mode.into());
+                s.remember();
+                s.schedule_preview(cx);
+            }
+            980_000_000 => s.studio.filters = !s.studio.filters,
+            980_000_001 => s.view.step_zoom(-1.),
+            980_000_002 => s.view.step_zoom(1.),
+            980_000_003 => {
+                s.lib.grid=false;
+                s.lib.ai=false;
+                s.studio.right=false;
+                if s.cropping { s.cropping=false; s.update_crop(cx); s.schedule_preview(cx); }
+            }
+            940_000_018 => s.extra_tools = !s.extra_tools,
+            940_000_017 => {
+                if let Err(err) = s.theme.toggle() {
+                    s.msg = format!("主题已切换，保存失败 · {err}");
+                }
+            }
+            930_000_000..=930_000_099 => {
+                let n = id - 930_000_000;
+                match n {
+                    0 | 40 => {
+                        if s.ordinary != (n == 0) {
+                            s.result = None;
+                            s.proof = None;
+                            s.before = true;
+                            if let Some(p) = s.photos.get(s.index).cloned() {s.request(p,cx)}
+                        }
+ s.ordinary=n==0;
+                        s.output = false;
+                        s.cropping = false;
+                        s.update_crop(cx)
+                    }
+                    1 => {
+                        s.output = !s.output;
+                        s.cropping = false;
+                        s.update_crop(cx)
+                    }
+                    2 => s.edit.auto = !s.edit.auto,
+                    3 => s.edit.auto_wb = !s.edit.auto_wb,
+                    4 => s.edit.look = (s.edit.look + 1) % 6,
+                    5 => s.edit.profile = (s.edit.profile + 1) % (s.profiles.len() + 1),
+                    6 => s.pick(3, cx),
+                    7 => {
+                        if let Some(file) = s.edit.cube.take() {
+                            s.assist.invalidate();s.cubes.retain(|v| *v != file);
+                            s.store_library(false)
                         }
                     }
-                    0..=2 => s.pick(id, cx),
-                    3 => s.develop(false, false, false, cx),
-                    4 => {
-                        s.before = !s.before;
-                        let p = if s.before {
-                            s.photos.get(s.index)
-                        } else {
-                            s.result.as_ref()
-                        };
-                        if let Some(p) = p.cloned() {
+                    33 => {
+                        let next = s.edit.cube.as_ref()
+                            .and_then(|p| s.cubes.iter().position(|v| v == p))
+                            .map_or(0, |i| i + 1);
+                        s.edit.cube = s.cubes.get(next).cloned()
+                    }
+                    8 => s.edit.skin = !s.edit.skin,
+                    9 => {
+                        s.edit.size = (s.edit.size + 1) % 4;
+                        for (_, im,screen) in s.cache.drain(..) {if let Some(im)=screen{cx.drop_image(im,None)}
+                            cx.drop_image(im, None)
+                        }
+                        if let Some(p) = s.photos.get(s.index).cloned() {
+                            s.proof = None;
+                            s.result = None;
+                            s.before = true;
                             s.request(p, cx)
                         }
                     }
-                    940_000_016=>s.match_camera(true,cx),
-                    5 => s.source = (s.source + 1) % (s.profiles.len() + 1),
-                    6 => s.target = (s.target + 1) % (s.profiles.len() + 1),
-                    7 => s.tuning = !s.tuning,
-                    8 => s.settings = Default::default(),
-                    900_000_000 => s.develop(false, true, false, cx),
-                    900_000_001 => s.develop(true, true, false, cx),
-                    900_000_002 => s.develop(true, false, false, cx),
-                    910_000_000..=910_000_999 => {
-                        let n = id - 910_000_000;
-                        let row = &controls::options(&s.modes[s.engine].0, s.look)[n / 4];
-                        s.settings.adjust(row, [-10, -1, 1, 10][n % 4]);
-                    }
-                    9 => {
-                        if let Err(e) = s.toggle_favorite() {
-                            s.msg = format!("保存收藏失败 · {e}");
-                        }
-                    }
-                    999_999_998 => s.library_action(27,cx),
-                    999_999_999 => {
-                        s.favorites_only = !s.favorites_only;
-                        s.filter()
-                    }
-                    950_000_000..=959_999_999=>s.library_action(id-950_000_000,cx),
-                    940_000_000=>s.navigate(false,cx),
-                    940_000_001=>s.navigate(true,cx),
-                    940_000_002=>s.view.grid=!s.view.grid,
-                    940_000_003=>s.view.reset(),
-                    940_000_015 => s.refresh_monitor(window,true,cx),
-                    940_000_004 => s.inspect.split=!s.inspect.split,
-                    940_000_005 => {
-                        s.inspect.snapshot=s.inspect.screen.clone().or_else(||s.cropped.clone()).or_else(||s.preview.clone());
-                        s.inspect.split=true
-                    }
-                    940_000_006 => s.inspect.snapshot=None,
-                    940_000_007 => {s.inspect.mark=!s.inspect.mark;s.update_crop(cx)},
-                    940_000_008 => s.view.divider=0.5,
-                    #[cfg(windows)]
-                    940_000_009 => s.show_hdr(cx),
-                    940_000_013 => s.view.divider=(s.view.divider-0.05).max(0.),
-                    940_000_014 => s.view.divider=(s.view.divider+0.05).min(1.),
-                    940_000_010..=940_000_012=>{
-                     if let Some(&(crop,_))=s.analysis.as_ref().and_then(|a|a.choices.get(id-940_000_010)){
-                       s.inspect.snapshot=None;s.inspect.original=None;s.crop=crop;s.view.reset();s.update_crop(cx)
-                     }
-                    }
-                    920_000_000 if s.indexing=>s.library_action(11,cx),
-                    920_000_000 => s.classify(cx),
-                    920_000_001 => {
-                        s.lib.grid=false;s.lib.ai=false;s.studio.right=false;
-                        s.cropping = !s.cropping;s.view.reset();
-                        if s.cropping {
-                            s.before = true;
-                            s.result = None;
-                            s.proof = None;
-                            if let Some(p) = s.photos.get(s.index).cloned() {
-                                s.request(p, cx)
+                    10 => s.edit.p3 = !s.edit.p3,
+                    11 => s.edit.exif = !s.edit.exif,
+                    12 => s.export(false, false, false, 1, cx),
+                    13 => s.export(false, false, false, 2, cx),
+                    14 => s.export(false, false, false, 3, cx),
+                    15 => s.pick(4, cx),
+                    16 => {
+                        let (e, _, looks) = &s.modes[s.engine];
+                        let l = &looks[s.look].0;
+                        s.msg =
+                            editor::check(e, l, s.edit.logs.contains_key(l), s.settings.arri_p3(e))
+                                .unwrap_or_else(|e| e.to_string());
+                        if e == "leica_llog" {
+                            if let Some(p) = s.edit.logs.get(l) {
+                                if let Err(err) = editor::library(p) {
+                                    s.msg = err.to_string()
+                                }
                             }
-                        } else {
-                            s.update_crop(cx);
-                            s.schedule_preview(cx);
                         }
                     }
-                    920_000_002 => s.develop(false, false, true, cx),
-                    920_000_010..=920_000_024 => {
-                        s.inspect.snapshot=None;s.inspect.original=None;s.crop.edit(id - 920_000_010);
-                        s.update_crop(cx)
+                    17 => {
+                        s.edit.grade=Default::default();s.edit.region=0;s.edit.local=local::DEFAULT;s.edit.zones=[0;3];s.edit.values = editor::Edit::default().values;
+                        s.edit.auto = false;
+                        s.edit.look = 0;
+                        s.edit.cube = None;
+                        s.edit.profile = 0;
+                        s.edit.skin = true;
+                        s.edit.auto_wb = false
                     }
-                    10..=99 if s.engine == id - 10 => s.studio.engines=false,
-                    10..=99 => {
-                        s.settings = Default::default();
-                        s.target = 0; // Camera-specific overrides must not leak into another engine.
-                        s.studio.engines=false;
-                        s.engine = id - 10;
-                        s.look = 0
+                    18 => {
+                        s.edit.logs.remove(&s.modes[s.engine].2[s.look].0);
+                        s.store_library(true);
                     }
-                    100..=999 => {
-                        s.look = id - 100;
-                        s.settings.validate(&s.modes[s.engine].0, s.look);
+                    32 => s.fine = !s.fine,
+                    19 => s.view.actual(),
+                    74=>{s.edit.post=!s.edit.post;s.msg=if s.edit.post{"胶片将叠加普通调色与蒙版，不叠加外观 DCP。HDR 保留原生增益图"}else{"保留原版胶片输出"}.into();}
+
+                    77=>s.edit.grade.channel=(s.edit.grade.channel+1)%4,
+                    78=>s.edit.grade.band=(s.edit.grade.band+1)%8,
+                    79=>s.edit.grade.curves[s.edit.grade.channel]=grading::ID,
+                    96=>s.edit.grade.hsl[s.edit.grade.band]=[0;3],
+                    80..=95=>{
+                        let g=&mut s.edit.grade;
+                        let (v,min)=if n<90{(&mut g.curves[g.channel][(n-80)/2],0)}else{(&mut g.hsl[g.band][(n-90)/2],-100)};
+                        let step=if s.fine{1}else{5};
+                        *v=(*v+if n%2==0{-step}else{step}).clamp(min,100);
                     }
-                    1_000_000_000 => s.pick(1, cx),
-                    1_000_000_001 => s.pick(0, cx),
-                    1000.. => {
-                        s.lib.grid=false;
-                        if s.index == id - 1000 && s.preview.is_some() {
-                            return;
-                        }
-                        s.proof = None;
-                        s.index = id - 1000;
-                        s.result = None;
-                        s.before = false;
-                        s.load(cx)
+                    75=>s.edit.linear_ev=!s.edit.linear_ev,
+                    60=>s.edit.region=(s.edit.region+1)%local::MODES.len(),
+                    61=>{s.edit.local=local::DEFAULT;s.edit.region=0;}
+                    62..=73=>{
+                        let i=(n-62)/2;
+                        let step=if s.fine{1}else{10};
+                        s.edit.local[i]=local::bounds(i,s.edit.local[i]+if n%2==0{-step}else{step});
                     }
+                    50..=55=>{
+                        let v=&mut s.edit.zones[(n-50)/2];
+                        let step=if s.fine{1}else{10};
+                        *v=(*v+if n%2==0{-step}else{step}).clamp(-100,100);
+                    }
+                    20..=31 => {
+                        let i = (n - 20) / 2;
+                        let step = if i != 0 && s.fine { 1 } else { 10 };
+                        let delta = if n % 2 == 0 { -step } else { step };
+                        s.edit.values[i] = (s.edit.values[i] + delta).clamp(
+                                if i == 0 { -400 } else { 0 },
+                                [400, 200, 200, 100, 100, 100][i],
+                            )
+                    }
+                    _ => (),
                 }
-                if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember();if !matches!(id,930_000_077|930_000_078|930_000_060){s.schedule_preview(cx)}}
-                cx.notify()
-            }))
+            }
+            0..=2 => s.pick(id, cx),
+            3 => s.develop(false, false, false, cx),
+            4 => {
+                s.before = !s.before;
+                let p = if s.before {
+                    s.photos.get(s.index)
+                } else {
+                    s.result.as_ref()
+                };
+                if let Some(p) = p.cloned() {
+                    s.request(p, cx)
+                }
+            }
+            940_000_016=>s.match_camera(true,cx),
+            5 => s.source = (s.source + 1) % (s.profiles.len() + 1),
+            6 => s.target = (s.target + 1) % (s.profiles.len() + 1),
+            7 => s.tuning = !s.tuning,
+            8 => s.settings = Default::default(),
+            900_000_000 => s.develop(false, true, false, cx),
+            900_000_001 => s.develop(true, true, false, cx),
+            900_000_002 => s.develop(true, false, false, cx),
+            910_000_000..=910_000_999 => {
+                let n = id - 910_000_000;
+                let row = &controls::options(&s.modes[s.engine].0, s.look)[n / 4];
+                s.settings.adjust(row, [-10, -1, 1, 10][n % 4]);
+            }
+            9 => {
+                if let Err(e) = s.toggle_favorite() {
+                    s.msg = format!("保存收藏失败 · {e}");
+                }
+            }
+            999_999_998 => s.library_action(27,cx),
+            999_999_999 => {
+                s.favorites_only = !s.favorites_only;
+                s.filter()
+            }
+            950_000_000..=959_999_999=>s.library_action(id-950_000_000,cx),
+            940_000_000=>s.navigate(false,cx),
+            940_000_001=>s.navigate(true,cx),
+            940_000_002=>s.view.grid=!s.view.grid,
+            940_000_003=>s.view.reset(),
+            940_000_015 => s.refresh_monitor(window,true,cx),
+            940_000_004 => s.inspect.split=!s.inspect.split,
+            940_000_005 => {
+                s.inspect.snapshot=s.inspect.screen.clone().or_else(||s.cropped.clone()).or_else(||s.preview.clone());
+                s.inspect.split=true
+            }
+            940_000_006 => s.inspect.snapshot=None,
+            940_000_007 => {s.inspect.mark=!s.inspect.mark;s.update_crop(cx)},
+            940_000_008 => s.view.divider=0.5,
+            #[cfg(windows)]
+            940_000_009 => s.show_hdr(cx),
+            940_000_013 => s.view.divider=(s.view.divider-0.05).max(0.),
+            940_000_014 => s.view.divider=(s.view.divider+0.05).min(1.),
+            940_000_010..=940_000_012=>{
+             if let Some(&(crop,_))=s.analysis.as_ref().and_then(|a|a.choices.get(id-940_000_010)){
+               s.inspect.snapshot=None;s.inspect.original=None;s.crop=crop;s.view.reset();s.update_crop(cx)
+             }
+            }
+            920_000_000 if s.indexing=>s.library_action(11,cx),
+            920_000_000 => s.classify(cx),
+            920_000_001 => {
+                s.lib.grid=false;s.lib.ai=false;s.studio.right=false;
+                s.cropping = true;s.view.reset();
+                s.before = true;
+                s.result = None;
+                s.proof = None;
+                if let Some(p) = s.photos.get(s.index).cloned() {
+                    s.request(p, cx)
+                }
+            }
+            920_000_002 => s.develop(false, false, true, cx),
+            920_000_010..=920_000_024 => {
+                s.inspect.snapshot=None;s.inspect.original=None;s.crop.edit(id - 920_000_010);
+                s.update_crop(cx)
+            }
+            10..=99 if s.engine == id - 10 => s.studio.engines=false,
+            10..=99 => {
+                s.settings = Default::default();
+                s.target = 0; // Camera-specific overrides must not leak into another engine.
+                s.studio.engines=false;
+                s.engine = id - 10;
+                s.look = 0
+            }
+            100..=999 => {
+                s.look = id - 100;
+                s.settings.validate(&s.modes[s.engine].0, s.look);
+            }
+            1_000_000_000 => s.pick(1, cx),
+            1_000_000_001 => s.pick(0, cx),
+            1000.. => {
+                s.lib.grid=false;
+                if s.index == id - 1000 && s.preview.is_some() {
+                    return;
+                }
+                s.proof = None;
+                s.index = id - 1000;
+                s.result = None;
+                s.before = false;
+                s.load(cx)
+            }
+        }
+        if matches!(id,5|6|8|10..=999|910_000_000..=910_000_999|920_000_010..=920_000_024|930_000_000|930_000_002..=930_000_005|930_000_007|930_000_008|930_000_017|930_000_074..=930_000_075|930_000_077..=930_000_096|930_000_060..=930_000_073|930_000_050..=930_000_055|930_000_020..=930_000_031|930_000_033|930_000_040|940_000_010..=940_000_012){s.remember();if !matches!(id,930_000_077|930_000_078|930_000_060){s.schedule_preview(cx)}}
+        cx.notify()
     }
 }
 impl Render for Gallery {
@@ -1536,6 +1507,10 @@ impl Render for Gallery {
                 .map(name)
                 .unwrap_or("未选".into())
         };
+        // Keep the switch anchored when a preview temporarily clears the histogram.
+        right = right.child(self.segments(SwitchGroup::Editor, usize::from(!self.ordinary), &[
+                (930_000_000, "普通编辑"), (930_000_040, "胶片显影")
+            ], window, cx).my_1());
         if let Some(chart) = &self.histogram {
             if !self.cropping && !self.output && (!short || !self.tuning) {
                 right = right.child(
@@ -1566,9 +1541,6 @@ impl Render for Gallery {
             self.btn(930_000_000 + i, t, on, cx)
         };
         right = right
-            .child(self.segments(SwitchGroup::Editor, usize::from(!self.ordinary), &[
-                (930_000_000, "普通编辑"), (930_000_040, "胶片显影")
-            ], window, cx).my_1())
             .child(button(
                 74,
                 if self.edit.post {
@@ -1600,6 +1572,7 @@ impl Render for Gallery {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll();
+            panel = panel.child(self.btn(980_000_003, "完成构图".into(), true, cx));
             if let Some(a) = &self.analysis {
                 if !a.model_info.is_empty() {
                     panel = panel.child(a.model_info.clone())
@@ -2645,10 +2618,11 @@ impl Render for Gallery {
             )
             .child(self.btn(0, "打开照片".into(), p.is_none(), cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
-            .child(div().flex_1())
+            // Reserve space from the viewport, independently of dynamic actions on the right.
+            .child(div().flex_shrink_0().w(px(((width - 990.) * 0.5).max(0.))))
             .child({
                 let nav = [(950_000_000, "图库"), (980_000_003, "显影"),
-                    (920_000_001, if self.cropping { "完成构图" } else { "构图" })];
+                    (920_000_001, "构图")];
                 let count = if p.is_some() && !movie { 3 } else { 2 };
                 let selected = if self.lib.grid { 0 } else if self.cropping && count == 3 { 2 } else { 1 };
                 self.segments(SwitchGroup::Workspace, selected, &nav[..count], window, cx)
