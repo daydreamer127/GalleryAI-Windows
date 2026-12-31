@@ -47,8 +47,8 @@ def main():
     with zipfile.ZipFile(engine/'original.zip') as z:
         z.extractall(engine/'upstream')
     subprocess.run([sys.executable,'-B',engine/'calibration.py',engine/'upstream'],check=True)
-    (engine/'CHANGES.txt').write_text('Guangyu photo 1.4.0. Modified AnyCam '+CAM+
-        ' for target selection, proxy RGB, memory use and display conversion via calibration.py and pipeline.py. See LICENSE and NOTICE.\n')
+    (engine/'CHANGES.txt').write_text('Guangyu photo 1.5.0. Modified AnyCam '+CAM+
+        ' for target selection, proxy RGB, memory use, LUT validation, film cache recovery and display conversion via calibration.py and pipeline.py. See LICENSE and NOTICE.\n')
     archive(a.jtl,JTL,app/'jtl-core/native-source.zip','assets/darkroom-src','assets/edge-src',
             'assets/raw-core-src','assets/rt-highlights-src','tools','SOURCE_BUILD.md','LICENSE.md','notices','assets/m10r/README.md')
     shutil.copy2(ROOT/'jtl/smoke.py',app/'jtl-core')

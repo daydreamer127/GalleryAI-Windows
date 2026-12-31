@@ -38,7 +38,7 @@ for (const [engine, profile] of Object.entries(catalog.engines)) {
 }
 const runtime = ["optics/filter.py","optics/runtime/python.exe","optics/render.py","optics/pipeline.py","optics/runtime/python312.dll"];
 assert.deepEqual(
-  missingAssets({ engine: "leica_llog", style: "teal" }, new Set(runtime), ["teal"]),
+  missingAssets({ engine: "leica_llog", style: "cine" }, new Set(runtime), ["cine"]),
   [],
 );
 assert.deepEqual(
@@ -139,13 +139,17 @@ for (const [id, engine] of Object.entries(controls)) {
 }
 
 const pkg = JSON.parse(read("package.json"));
-assert.equal(pkg.version, "1.4.0");
-assert.match(read("native/Cargo.toml"), /^version = "1\.4\.0"$/m);
+assert.equal(pkg.version, "1.5.0");
+assert.match(read("native/Cargo.toml"), /^version = "1\.5\.0"$/m);
 assert.doesNotMatch(read("native/controls.mjs"), /\.vue|new Function|eval\(/);
 const assets = JSON.parse(read("optics/vendor.json"));
 const cubes = assets.flatMap(pack => Object.values(pack.files).map(([name]) => name));
 assert.equal(new Set(cubes).size, 92);
 assert.equal(cubes.length, 92);
+const leicaLooks = catalog.engines.leica_llog.looks.map(({ id }) => id);
+assert.deepEqual(leicaLooks, ["pure", "cine", "classic"]);
+assert.deepEqual(cubes.filter(name => name.startsWith("llog/")).sort(),
+  leicaLooks.map(id => `llog/${id}.cube`).sort());
 assert.ok(assets.every(pack => ["arri.canto.de", "leica-camera.com"].includes(new URL(pack.url).hostname) && pack.url.startsWith("https://")));
 assert.ok(read("native/src/main.rs").includes("optics::prepare_resources()"));
 const targets = JSON.parse(read("tools/targets.json"));
@@ -166,7 +170,7 @@ if (existsSync(".git")) {
   assert.deepEqual(tracked.filter(name=>/^dcp\/|\.dcp$/i.test(name)), [], "Source tree must not ship camera files");
 }
 
-for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.4.0.md"]) {
+for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.5.0.md"]) {
   assert.ok(read(file).includes("GuangyuPhoto.exe"), file);
 }
 assert.match(read("native/gallery.rc"), /ProductName", "Guangyu photo/);

@@ -14,10 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "arri"))
 from convert_luts import read_cube, write_bin  # noqa: E402
 
-LOOKS = [
-    "pure", "cine", "classic", "contemporary", "eternal", "brass", "teal", "chrome", "bleach", "blue",
-    "formulaone", "stevemccurry", "gregwilliams", "silver", "selenium", "sepia",
-]
+LOOKS = ["pure", "cine", "classic"]
 
 
 def find(dirs: list[Path], look: str) -> Path | None:

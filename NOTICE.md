@@ -1,4 +1,4 @@
-# Guangyu photo 1.4.0 · 版权、修改与再分发
+# Guangyu photo 1.5.0 · 版权、修改与再分发
 
 本项目是独立维护的 AnyCam Windows 桌面项目。原有移植代码的来源与许可保留如下。Windows 桌面主程序和独立 RAW 解码器按 **GPL-3.0-or-later** 提供，详见 [LICENSE](LICENSE)。保留原始文件的版权与许可。各独立依赖、数据和工具仍受其自身条款约束。本项目不授予任何厂商品牌或商标权，亦不提供担保。
 
@@ -58,4 +58,4 @@ media 目录为独立本地进程，含 Python 3.12.10 嵌入版、Pillow、pill
 
 ## v1.3.0 ARRI 显影修订
 
-Windows 维护者修改了 ARRI 资源解析、检查和打包。v1.4.0 运行时从 ARRI 与 Leica 官方站点获取 LUT，权利归原权利人，桌面程序与适配器的开源许可不涵盖这些数据。参见 [ARRI Look Files](https://www.arri.com/en/learn/image-science/arri-look-files) 与 [ARRI LUT Generator](https://www.arri.com/en/learn-help/learn-help-camera-system/tools/lut-generator)。不得将免费获取理解为额外的再分发授权。
+Windows 维护者修改了 ARRI 资源解析、检查和打包。v1.5.0 运行时从 ARRI 与 Leica 官方站点获取 LUT，权利归原权利人，桌面程序与适配器的开源许可不涵盖这些数据。参见 [ARRI Look Files](https://www.arri.com/en/learn/image-science/arri-look-files) 与 [ARRI LUT Generator](https://www.arri.com/en/learn-help/learn-help-camera-system/tools/lut-generator)。不得将免费获取理解为额外的再分发授权。

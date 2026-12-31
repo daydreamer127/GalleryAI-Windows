@@ -16,7 +16,7 @@
 
 源 DCP → ProPhoto D50 → Bradford D50 到 D65 → BT.2020 → Leica L-Log → 3D LUT → Rec.709 显示变换。输出容器选 P3 也不能恢复已被显示变换裁掉的颜色。
 
-检查 _xyz_to_bt2020、llog_t、find_lut 和 render。Windows 优先取用户自选 custom，否则尝试 film/data/film/llog 下的风格 ID.bin。资源准备见 film/prepare_leica.py。
+检查 _xyz_to_bt2020、llog_t、find_lut 和 render。Windows 优先取用户自选 custom，其余查找顺序见 optics/vendor_assets.py。首次启动按 optics/vendor.json 下载下列三款 LUT。
 
 ## 调试与验收
 
@@ -35,16 +35,3 @@
 | `pure` | PURE | 0 |
 | `cine` | CINE | 0 |
 | `classic` | CLASSIC | 0 |
-| `contemporary` | CONTEMPORARY | 0 |
-| `eternal` | ETERNAL | 0 |
-| `brass` | BRASS | 0 |
-| `teal` | TEAL | 0 |
-| `bleach` | BLEACH | 0 |
-| `blue` | BLUE | 0 |
-| `formulaone` | FORMULA ONE | 0 |
-| `stevemccurry` | STEVE MCCURRY | 0 |
-| `gregwilliams` | GREG WILLIAMS | 0 |
-| `chrome` | CHROME | 0 |
-| `silver` | SILVER | 0 |
-| `selenium` | SELENIUM | 0 |
-| `sepia` | SEPIA | 0 |
