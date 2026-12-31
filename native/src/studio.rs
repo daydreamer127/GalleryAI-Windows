@@ -3,6 +3,9 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 #[derive(Default)]
 pub struct Studio {
     pub feedback: motion::Feedback,
+    pub slider_feedback: motion::Feedback,
+    pub direction: f32,
+    timer: Option<Task<()>>,
     pub rails: [motion::Track; 4],
     pub outgoing: Option<std::sync::Arc<RenderImage>>,
     pub fade_start: Option<std::time::Instant>,
@@ -34,6 +37,7 @@ impl Studio {
         self.version += 1;
         self.queued = false;
         self.pending = false;
+        self.timer = None;
         if let Some(c) = self.cancel.take() {
             c.store(true, std::sync::atomic::Ordering::Release);
         }
@@ -71,7 +75,7 @@ impl Gallery {
         } else {
             420
         };
-        cx.spawn(async move |this, cx| {
+        self.studio.timer = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(delay))
                 .await;
@@ -91,8 +95,7 @@ impl Gallery {
                 s.studio.automatic = false;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
     fn range(&self, id: usize) -> (i32, i32, i32, i32) {
         match id {
@@ -193,9 +196,11 @@ impl Gallery {
             } else {
                 lo + (frac.clamp(0., 1.) * (hi - lo) as f32).round() as i32
             };
-            self.set_value(id, v);
             if old != v {
+                self.set_value(id, v);
                 self.schedule_preview(cx)
+            } else if !reset {
+                return;
             }
         }
         if reset {
@@ -262,8 +267,19 @@ impl Gallery {
         let t = self.theme;
         let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let a = area.clone();
+        let dragging = self.studio.drag.is_some_and(|(n, _)| n == id) && !self.studio.curve_drag;
+        let lift = if dragging {
+            1.
+        } else {
+            self.studio.slider_feedback.amount(id).0
+        };
         div()
             .id(("slider", id))
+            .relative()
+            .on_hover(cx.listener(move |s, inside: &bool, _, cx| {
+                s.studio.slider_feedback.enter(id, *inside);
+                cx.notify();
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |s, _, w, cx| {
@@ -285,18 +301,24 @@ impl Gallery {
                         a.set(b);
                         let w = f32::from(b.size.width);
                         let at = |x: f32, y: f32| b.origin + point(px(x), px(y));
-                        let track = |x, y, width, height, color| {
+                        let track = |x, y, width: f32, height: f32, color| {
                             fill(
                                 Bounds::new(at(x, y), size(px(width), px(height))),
                                 rgb(color),
                             )
-                            .corner_radii(px(3.))
+                            .corner_radii(px(3_f32.min(width * 0.5).min(height * 0.5)))
                         };
                         if w < 10. {
                             return;
                         }
-                        let center = (fraction * w).clamp(4., w - 4.);
-                        let zero = (neutral * w).clamp(1., w - 1.);
+                        let half = 4. + lift;
+                        let scale = win.scale_factor();
+                        let snap = |x: f32| {
+                            ((f32::from(b.origin.x) + x) * scale).round() / scale
+                                - f32::from(b.origin.x)
+                        };
+                        let center = snap(fraction * w).clamp(half, w - half);
+                        let zero = snap(neutral * w).clamp(1., w - 1.);
                         win.paint_quad(track(0., 9., w, 6., t.line));
                         if (center - zero).abs() > 1. {
                             win.paint_quad(track(
@@ -308,12 +330,52 @@ impl Gallery {
                             ));
                         }
                         win.paint_quad(track(zero - 1., 5., 2., 14., t.muted));
-                        win.paint_quad(track(center - 4., 1., 8., 22., t.panel));
-                        win.paint_quad(track(center - 2.5, 2., 5., 20., t.accent));
+                        win.paint_quad(track(
+                            center - half,
+                            1. - lift,
+                            2. * half,
+                            22. + 2. * lift,
+                            t.panel,
+                        ));
+                        win.paint_quad(track(
+                            center - half + 1.5,
+                            2. - lift,
+                            2. * half - 3.,
+                            20. + 2. * lift,
+                            t.accent,
+                        ));
                     },
                 )
                 .size_full(),
             )
+            .when(dragging, |d| {
+                let label = match id {
+                    0 => format!("{:.2} EV", value as f32 / 100.),
+                    1..=5 => format!("{value}%"),
+                    100.. => format!("{}", value as f64 / 1000.),
+                    _ => value.to_string(),
+                };
+                d.child(
+                    div()
+                        .absolute()
+                        .left(relative(fraction))
+                        .top(px(-25.))
+                        .child(deferred(
+                            div()
+                                .relative()
+                                .left(px(-33.))
+                                .w(px(66.))
+                                .py_1()
+                                .rounded(px(shape::SMALL))
+                                .shadow(t.depth(false))
+                                .bg(rgb(t.accent))
+                                .text_color(rgb(t.on_accent))
+                                .text_xs()
+                                .text_center()
+                                .child(label),
+                        )),
+                )
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |s, ev: &MouseDownEvent, _, cx| {
@@ -323,6 +385,7 @@ impl Gallery {
                     s.studio.input = None;
                     s.studio.curve_drag = false;
                     s.studio.drag = Some((id, area.get()));
+                    cx.notify();
                     s.adjust_drag(ev.position, ev.click_count == 2, cx)
                 }),
             )

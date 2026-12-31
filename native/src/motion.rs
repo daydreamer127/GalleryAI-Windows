@@ -161,3 +161,26 @@ fn spring_stays_in_bounds_and_settles() {
     }
     assert_eq!(last, 2.);
 }
+
+// Stretch symmetrically between detents. This depends only on position so
+// a reversal never resets width or changes the track's hit targets.
+pub fn indicator(position: f32, count: f32) -> (f32, f32) {
+    let p = position.clamp(0., (count - 1.).max(0.));
+    let half = (p.fract() * (1. - p.fract()) * 0.32)
+        .min(p)
+        .min(count - 1. - p);
+    ((p - half) / count, (1. + 2. * half) / count)
+}
+
+#[test]
+fn indicator_stays_inside_track_at_every_refresh_rate() {
+    for n in 1..=5 {
+        for i in 0..=(n - 1) * 1000 {
+            let (x, w) = indicator(i as f32 / 1000., n as f32);
+            assert!(x >= 0. && x + w <= 1.000001);
+            if i % 1000 == 0 {
+                assert_eq!(w, 1. / n as f32);
+            }
+        }
+    }
+}

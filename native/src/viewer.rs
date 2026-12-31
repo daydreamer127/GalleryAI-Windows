@@ -233,7 +233,8 @@ impl Gallery {
         };
         if let Some(&i) = next {
             self.index = i;
-            self.load(cx)
+            self.load(cx);
+            self.studio.direction=if forward {1.} else {-1.};
         }
     }
     pub fn analyze_crop(&mut self, cx: &mut Context<Self>) {

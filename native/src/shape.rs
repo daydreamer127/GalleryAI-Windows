@@ -47,3 +47,31 @@ fn press_shape_is_continuous_and_bounded() {
         assert_eq!(last, SMALL);
     }
 }
+
+// Tangent intersections at x = 0, .4, 2^(-1/2.5), mirrored about x=y.
+// GPUI's path shader evaluates each quadratic's implicit distance per pixel.
+pub const ARC: [(f32, f32, f32, f32); 4] = [
+    (0.4, 0.958223, 0.245102, 1.),
+    (0.7578583, 0.7578583, 0.615658, 0.900059),
+    (0.958223, 0.4, 0.900059, 0.615658),
+    (1., 0., 1., 0.245102),
+];
+
+#[test]
+fn arc_has_tangent_joins_and_tracks_superellipse() {
+    let (mut x, mut y) = (0., 1.);
+    let mut tangent = (1., 0.);
+    for (u, v, a, b) in ARC {
+        let cross: f32 = (a - x) * tangent.1 - (b - y) * tangent.0;
+        assert!(cross.abs() < 0.00001);
+        for i in 0..=100 {
+            let t = i as f32 / 100.;
+            let q = |p, c, n| p * (1. - t) * (1. - t) + 2. * c * t * (1. - t) + n * t * t;
+            let err = (q(x, a, u).powf(2.5) + q(y, b, v).powf(2.5)).powf(0.4) - 1.;
+            assert!(err.abs() < 0.004, "{err}");
+        }
+        tangent = (u - a, v - b);
+        (x, y) = (u, v);
+    }
+    assert_eq!((x, y), (1., 0.));
+}

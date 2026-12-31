@@ -25,22 +25,66 @@ fn grain(w: f32, h: f32) -> std::sync::Arc<RenderImage> {
     let (i, j) = (bucket(&WIDTHS, w), bucket(&HEIGHTS, h));
     TILES[i * HEIGHTS.len() + j]
         .get_or_init(|| {
-            let mut seed = 0x735ca27bu32;
-            let mut noise = || {
-                seed ^= seed << 13;
-                seed ^= seed >> 17;
-                seed ^= seed << 5;
-                (seed >> 24) as i32
-            };
-            // Centered triangular noise: sparse glints and pits, no large blotches.
-            let image = image::RgbaImage::from_fn(WIDTHS[i], HEIGHTS[j], |_, _| {
-                let n = noise() - noise();
+            let image = image::RgbaImage::from_fn(WIDTHS[i], HEIGHTS[j], |x, y| {
+                let n = crate::metal::sample(x, y);
                 let c = if n > 0 { 255 } else { 0 };
-                image::Rgba([c, c, c, ((n.abs() * 19 + 127) / 255) as u8])
+                image::Rgba([c, c, c, n.unsigned_abs() as u8])
             });
             Arc::new(RenderImage::new([image::Frame::new(image)]))
         })
         .clone()
+}
+
+// A convex fan with analytic quadratic edges avoids a mesh tessellation per frame.
+fn satin_path(b: Bounds<Pixels>, radius: f32) -> gpui::Path<Pixels> {
+    // A bounded per-UI-thread cache. No image data or per-frame color in keys.
+    type Key = [u32; 5];
+    type Paths = std::collections::VecDeque<(Key, gpui::Path<Pixels>)>;
+    thread_local! {static PATHS: std::cell::RefCell<Paths> = const { std::cell::RefCell::new(Paths::new()) };}
+    if radius.fract() != 0. {
+        return build_path(b, radius);
+    }
+    let key = [
+        f32::from(b.origin.x),
+        f32::from(b.origin.y),
+        f32::from(b.size.width),
+        f32::from(b.size.height),
+        radius,
+    ]
+    .map(f32::to_bits);
+    PATHS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some((_, path)) = cache.iter().find(|(k, _)| *k == key) {
+            return path.clone();
+        }
+        let path = build_path(b, radius);
+        if cache.len() == 96 {
+            cache.pop_front();
+        }
+        cache.push_back((key, path.clone()));
+        path
+    })
+}
+
+fn build_path(b: Bounds<Pixels>, radius: f32) -> gpui::Path<Pixels> {
+    let w = f32::from(b.size.width);
+    let h = f32::from(b.size.height);
+    let r = (radius * 1.13).min(w.min(h) * 0.5);
+    let pt = |x, y| b.origin + point(px(x), px(y));
+    let mut path = gpui::Path::new(pt(r, 0.));
+    for (x, y, dx, dy) in [
+        (w - r, r, 1., 0.),
+        (w - r, h - r, 0., 1.),
+        (r, h - r, -1., 0.),
+        (r, r, 0., -1.),
+    ] {
+        let pos = |u: f32, v: f32| pt(x + r * (dx * u + dy * v), y + r * (dy * u - dx * v));
+        path.line_to(pos(0., 1.));
+        for (u, v, a, b) in shape::ARC {
+            path.curve_to(pos(u, v), pos(a, b));
+        }
+    }
+    path
 }
 
 impl Theme {
@@ -59,7 +103,7 @@ impl Theme {
         } else {
             vec![
                 shadow(1., 2., -0.5, 0x291e491f, 0x00000048),
-                shadow(3., 6., -2., 0x291e4936, 0x00000088),
+                shadow(3., 6., -2., 0x291e4929, 0x00000069),
             ]
         }
     }
@@ -100,9 +144,9 @@ impl Theme {
         )
     }
 
-    pub fn frost(self, radius: f32) -> Div {
-        // Let the native analytic quad own the silhouette. The grain stops one
-        // physical pixel inside it, so the rounded edge is anti-aliased once.
+    pub fn frost(self, radius: f32, face: Option<Background>) -> Div {
+        // Switches keep the native capsule. Buttons draw an analytic path.
+        // Leave the antialiased silhouette clear of the noise texture.
         div().absolute().inset_0().child(
             canvas(
                 |_, _, _| (),
@@ -113,19 +157,28 @@ impl Theme {
                     if w < 4. || h < 4. {
                         return;
                     }
+                    if let Some(color) = face {
+                        window.paint_path(satin_path(bounds, radius), color);
+                    }
                     let pad = px(1.0 / scale);
                     let inner = Bounds::new(
                         bounds.origin + point(pad, pad),
                         bounds.size - size(pad * 2., pad * 2.),
                     );
                     let r = shape::grain_radius(radius, scale, w, h);
-                    let _ = window.paint_image(
-                        inner,
-                        Corners::all(px(r)),
-                        grain(w, h),
-                        0,
-                        false,
-                    );
+                    // Keep the specular edge inside the silhouette, aligned to the pixel grid.
+                    let inset = px((r * 1.14).min(f32::from(inner.size.width) * 0.5));
+                    if inner.size.width > inset * 2. {
+                        let y = px((f32::from(inner.origin.y) * scale).round() / scale);
+                        window.paint_quad(fill(
+                            Bounds::new(
+                                point(inner.origin.x + inset, y),
+                                size(inner.size.width - inset * 2., pad),
+                            ),
+                            rgba(if self.light { 0xffffff59 } else { 0xffffff23 }),
+                        ));
+                    }
+                    let _ = window.paint_image(inner, Corners::all(px(r)), grain(w, h), 0, false);
                 },
             )
             .size_full(),
@@ -189,6 +242,7 @@ pub fn ui_font(cx: &App) -> Font {
             "Source Han Sans SC",
             "Noto Sans CJK SC",
             "Microsoft YaHei UI",
+            "DengXian",
             "Microsoft YaHei",
             "Segoe UI Symbol",
             "Segoe UI Emoji",

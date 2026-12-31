@@ -4,6 +4,7 @@ mod assist;
 mod catalog;
 mod chrome;
 mod shape;
+mod metal;
 mod color;
 mod composition;
 mod controls;
@@ -455,6 +456,7 @@ impl Gallery {
         .detach()
     }
     fn start_blend(&mut self) {
+        self.studio.direction=0.;
         self.studio.fade_start=None;
         self.studio.outgoing = self.inspect.screen.as_ref().or(self.cropped.as_ref()).or(self.preview.as_ref())
             .filter(|pic|!self.view.active() && !self.inspect.split && !self.cropping && !self.inspect.mark
@@ -980,10 +982,10 @@ impl Gallery {
         };
         let (pos, moving) =
             self.tracks[group as usize].slot(active, columns, std::time::Instant::now());
-        if moving {
+        if moving && window.is_window_active() {
             window.request_animation_frame();
         }
-        let accent = self.inspect.tint(t.accent, 10);
+        let accent = self.inspect.tint(t.accent, if self.lib.grid { 8 } else { 4 });
         let mut stack = div()
             .flex()
             .flex_col()
@@ -998,17 +1000,18 @@ impl Gallery {
             let count = chunk.len() as f32;
             let mut row = div().relative().flex().w_full();
             if selected {
+                let (offset, span) = motion::indicator(pos, count);
                 row = row.child(
                     div()
                         .absolute()
                         .top_0()
-                        .left(relative(pos / count))
-                        .w(relative(1. / count))
+                        .left(relative(offset))
+                        .w(relative(span))
                         .h_full()
                         .rounded_full()
                         .shadow(t.depth(false))
                         .bg(t.enamel(accent, true))
-                        .child(t.frost(f32::MAX)),
+                        .child(t.frost(f32::MAX, None)),
                 );
             }
             // One hit area and one moving surface. Labels never draw a hover background.
@@ -1057,20 +1060,22 @@ impl Gallery {
             900_000_000=>Some("\u{e890}"),
             _=>None,
         };
-        let accent = self.inspect.tint(t.accent, 10);
+        let accent = self.inspect.tint(t.accent, if self.lib.grid { 8 } else { 4 });
+        let base = if on { accent } else if row && strength>0. { t.panel } else { t.button };
+        let lit = chrome::mix(base, if on {0xffffff} else {t.hover}, if on {strength*0.09} else {strength});
+        let finish = t.enamel(chrome::mix(lit,0,pressure*0.10), on);
         div()
             .id(id)
             .rounded(px(radius))
             .px(px(if toolbar { 9. } else { 10. }))
             .py(px(6.))
-            .text_sm()
+            .text_sm().line_height(px(21.))
             .cursor_pointer()
             .relative()
             .font_weight(FontWeight::NORMAL)
-            .when(!row || on, |d| {
-                d.bg(t.enamel(if on { accent } else { t.button }, on))
-                    .shadow(t.depth(false))
-                    .child(t.frost(radius))
+            .when(!row || on || strength>0. || pressure>0., |d| {
+                d.shadow(t.depth(false))
+                    .child(t.frost(radius,Some(finish)))
             })
             .when(pill, |d| {
                 d.flex_shrink_0()
@@ -1089,14 +1094,12 @@ impl Gallery {
                 cx.notify();
             }))
             .when(strength>0. || pressure>0., |d|{
-                let face=if on {chrome::mix(accent,0xffffff,strength*0.09)}
-                    else {chrome::mix(if row{t.panel}else{t.button}, t.hover, strength)};
                 let mut depth=t.depth(false);
                 for blur in &mut depth {
                     blur.offset.y=(blur.offset.y+px(strength))*(1.-pressure);
                     blur.blur_radius+=px(1.5*strength);
                 }
-                d.top(px(pressure-strength*0.65)).bg(t.enamel(chrome::mix(face,0,pressure*0.10),on)).shadow(depth)
+                d.top(px(pressure-strength*0.65)).shadow(depth)
             })
             .active(move |d| d.shadow_none())
             .when(!label.is_empty(), |d| if let Some(glyph)=icon {
@@ -1388,13 +1391,13 @@ impl Gallery {
 }
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.studio.feedback.moving() && window.is_window_active(){window.request_animation_frame();}
+        if (self.studio.feedback.moving() || self.studio.slider_feedback.moving()) && window.is_window_active(){window.request_animation_frame();}
         let now=std::time::Instant::now();
         let (left_fraction,ml)=self.studio.rails[0].slot(usize::from(!self.studio.left),2,now);
         let (right_fraction,mr)=self.studio.rails[1].slot(usize::from(!self.studio.right),2,now);
         let (filter_open,mf)=self.studio.rails[2].slot(usize::from(self.studio.filters || self.lib.grid),2,now);
         let (engine_open,me)=self.studio.rails[3].slot(usize::from(self.studio.engines),2,now);
-        if ml || mr || mf || me {window.request_animation_frame();}
+        if (ml || mr || mf || me) && window.is_window_active() {window.request_animation_frame();}
         let mut fade=1.;
         if let Some(old)=self.studio.outgoing.as_ref() {
             let frame=self.inspect.screen.as_ref().or(self.cropped.as_ref()).or(self.preview.as_ref());
@@ -2330,7 +2333,8 @@ impl Render for Gallery {
                 stage=stage.relative().child(img(old.clone()).absolute().inset_0().size_full().object_fit(ObjectFit::Contain));
             }
             let surface=self.surface(self.inspect.marked.clone().or_else(|| self.inspect.screen.clone()).unwrap_or_else(||im.clone()),cx);
-            stage=stage.child(div().size_full().bg(rgb(t.stage)).opacity(fade).child(surface))
+            let shift = self.studio.direction * 12. * (1.-fade);
+            stage=stage.child(div().size_full().relative().left(px(shift)).bg(rgb(t.stage)).opacity(fade).child(surface))
         } else if let Some(old)=&self.studio.outgoing {
             stage=stage.child(img(old.clone()).size_full().object_fit(ObjectFit::Contain));
         } else if p.is_none() {
@@ -2555,8 +2559,7 @@ impl Render for Gallery {
                 .child(
                     self.btn(3, "导出 TIFF".into(), false, cx)
                         .text_center()
-                        .py_2()
-                        .bg(rgb(t.selected)),
+                        .py_2(),
                 );
         }
         if locked && !movie && !self.lib.grid && !self.cropping {
@@ -2761,7 +2764,7 @@ impl Render for Gallery {
             .flex_col()
             .gap(px(if short { 7. } else { 10. }))
             .p(px(if short { 8. } else { 8. + 6. * density }))
-            .bg(t.backdrop(self.inspect.tint(t.background, 3)))
+            .bg(t.backdrop(self.inspect.tint(t.background, if self.lib.grid { 3 } else { 0 })))
             .text_color(rgb(t.text))
             .font(self.face.clone())
             .child(bar)
