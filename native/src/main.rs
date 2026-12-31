@@ -22,6 +22,8 @@ mod local;
 mod lut;
 mod layout;
 mod metadata;
+mod motion;
+use motion::Group as SwitchGroup;
 mod optics;
 mod reduce;
 mod search_input;
@@ -35,6 +37,8 @@ use gpui::*;
 use std::{fs, io::Write, path::PathBuf};
 struct Gallery {
     theme: theme::Theme,
+    face: Font,
+    tracks: [motion::Track; 5],
     extra_tools: bool,
     timeline: timeline::Timeline,
     studio: studio::Studio,
@@ -187,6 +191,8 @@ impl Gallery {
         );
         Self {
             theme: theme::Theme::load(),
+            face: chrome::ui_font(cx),
+            tracks: Default::default(),
             extra_tools: false,
             timeline: Default::default(),
             studio: Default::default(),
@@ -945,7 +951,97 @@ impl Gallery {
         })
         .detach()
     }
+    fn segments(
+        &self,
+        group: SwitchGroup,
+        active: usize,
+        items: &[(usize, &str)],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = self.theme;
+        let columns = match group {
+            SwitchGroup::Ratios => 4,
+            SwitchGroup::Engines => 3,
+            _ => items.len(),
+        };
+        let (pos, moving) =
+            self.tracks[group as usize].slot(active, columns, std::time::Instant::now());
+        if moving {
+            window.request_animation_frame();
+        }
+        let accent = self.inspect.tint(t.accent, 10);
+        let mut stack = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap(px(5.))
+            .when(group == SwitchGroup::Workspace, |d| {
+                d.w(px(columns as f32 * 68. + 6.))
+            })
+            .when(group != SwitchGroup::Workspace, |d| d.w_full());
+        for (line, chunk) in items.chunks(columns).enumerate() {
+            let selected = active / columns == line;
+            let count = chunk.len() as f32;
+            let mut row = div().relative().flex().w_full();
+            if selected {
+                row = row.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(relative(pos / count))
+                        .w(relative(1. / count))
+                        .h_full()
+                        .rounded_full()
+                        .shadow(t.depth(false))
+                        .bg(t.enamel(accent, true))
+                        .child(t.frost(true)),
+                );
+            }
+            for (i, &(id, title)) in chunk.iter().enumerate() {
+                let coverage = if selected {
+                    (1. - (pos - i as f32).abs()).max(0.)
+                } else {
+                    0.
+                };
+                let ink = chrome::mix(t.text, t.on_accent, coverage);
+                row = row.child(
+                    self.button_face(id, title.into(), false, Some(ink), cx)
+                        .flex_1()
+                        .min_w_0()
+                        .px_1()
+                        .text_center()
+                        .rounded_full()
+                        .when(
+                            matches!(group, SwitchGroup::Display | SwitchGroup::Engines),
+                            |d| d.text_xs(),
+                        ),
+                );
+            }
+            stack = stack.child(
+                div()
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .p(px(3.))
+                    .bg(rgb(if t.light { 0xdadbe6 } else { 0x191a22 }))
+                    .child(row),
+            );
+        }
+        stack
+    }
+
     fn btn(&self, id: usize, label: String, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.button_face(id, label, on, None, cx)
+    }
+
+    fn button_face(
+        &self,
+        id: usize,
+        label: String,
+        on: bool,
+        segment: Option<u32>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let t = self.theme;
         let toolbar = matches!(id, 0..=4 | 9 | 940_000_000..=940_000_009 | 940_000_013..=940_000_015 | 940_000_017..=940_000_018 | 930_000_019 | 900_000_000..=900_000_002);
         let row = matches!(id, 100..=999_999);
@@ -957,16 +1053,38 @@ impl Gallery {
             .py(px(6.))
             .text_sm()
             .cursor_pointer()
-            .bg(rgba((t.button << 8) | if row { 0x00 } else { 0xff }))
-            .when(!row, |d| d.rounded_xl().shadow(t.depth(false)))
-            .when(on, |d| d.rounded_xl().bg(t.selected_fill(accent)))
-            .when(toolbar, |d| d.rounded_full().flex_shrink_0())
-            .when((930_000_001..930_000_040).contains(&id), |d| d.flex_shrink_0())
+            .relative()
+            .font_weight(FontWeight::MEDIUM)
+            .when(segment.is_none() && (!row || on), |d| {
+                d.rounded_xl()
+                    .bg(t.enamel(if on { accent } else { t.button }, on))
+                    .shadow(t.depth(false))
+                    .child(t.frost(toolbar))
+            })
+            .when(toolbar && segment.is_none(), |d| {
+                d.rounded_full().flex_shrink_0()
+            })
+            .when((930_000_001..930_000_040).contains(&id), |d| {
+                d.flex_shrink_0()
+            })
             .when(id == 940_000_015, |d| d.max_w(px(210.)))
-            .text_color(rgb(if on { t.on_accent } else { t.text }))
-            .hover(move |d| d.bg(rgb(t.hover)).text_color(rgb(t.text)).shadow(t.depth(false)))
-            .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)).shadow_none())
-            .when(!label.is_empty(), |d| d.child(div().truncate().child(label)))
+            .text_color(rgb(segment.unwrap_or(if on {
+                t.on_accent
+            } else {
+                t.text
+            })))
+            .when(segment.is_none(), |d| {
+                d.hover(move |d| {
+                    d.bg(t.enamel(t.hover, false))
+                        .text_color(rgb(t.text))
+                        .shadow(t.depth(false))
+                })
+                .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)).shadow_none())
+            })
+            .when(segment.is_some(), |d| d.hover(|d| d.bg(rgba(0xffffff10))))
+            .when(!label.is_empty(), |d| {
+                d.child(div().truncate().child(label))
+            })
             .on_click(cx.listener(move |s, _, window, cx| {
                 window.focus(&s.focus);
                 if id!=950000017{s.lib.confirm=None}
@@ -1448,25 +1566,9 @@ impl Render for Gallery {
             self.btn(930_000_000 + i, t, on, cx)
         };
         right = right
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .my_1()
-                    .rounded_xl()
-                    .p_1()
-                    .bg(rgb(t.button))
-                    .child(
-                        button(0, "普通编辑".into(), self.ordinary, cx)
-                            .flex_1()
-                            .text_center(),
-                    )
-                    .child(
-                        button(40, "胶片显影".into(), !self.ordinary, cx)
-                            .flex_1()
-                            .text_center(),
-                    ),
-            )
+            .child(self.segments(SwitchGroup::Editor, usize::from(!self.ordinary), &[
+                (930_000_000, "普通编辑"), (930_000_040, "胶片显影")
+            ], window, cx).my_1())
             .child(button(
                 74,
                 if self.edit.post {
@@ -1530,16 +1632,10 @@ impl Render for Gallery {
             } else if self.analyzing {
                 panel = panel.child(section("正在分析构图…".into()))
             }
-            let mut ratios = div().flex().flex_wrap().gap(px(6.));
-            for (i, (label, _, _)) in crop::RATIOS.iter().enumerate() {
-                ratios = ratios.child(self.btn(
-                    920_000_010 + i,
-                    label.to_string(),
-                    i == self.crop.ratio,
-                    cx,
-                ))
-            }
-            panel = panel.child(section("比例".into())).child(ratios);
+            let ratios: Vec<_> = crop::RATIOS.iter().enumerate()
+                .map(|(i, &(label, _, _))| (920_000_010 + i, label)).collect();
+            panel = panel.child(section("比例".into()))
+                .child(self.segments(SwitchGroup::Ratios, self.crop.ratio, &ratios, window, cx));
             for (i, title) in [
                 format!("缩放 {:.2}×", 1. + self.crop.zoom as f32 / 100.),
                 format!("水平 {}", self.crop.x),
@@ -2143,32 +2239,23 @@ impl Render for Gallery {
                     cx,
                 ));
                 if self.studio.engines {
-                    let mut engines = div().flex().flex_wrap().gap(px(6.));
-                    for (i, m) in self.modes.iter().enumerate() {
-                        engines = engines.child(
-                            self.btn(
-                                i + 10,
-                                match m.0.as_str() {
-                                    "jtl" => "JTL",
-                                    "nikonz8" => "Nikon Z8",
-                                    "fuji_x100vi" => "X100VI",
-                                    "hasselblad_x2d" => "哈苏 X2D",
-                                    "fotufilm" => "FotuFilm",
-                                    "arri_logc3" => "ARRI",
-                                    "leica_llog" => "L-Log",
-                                    "oppo_x9u_master" => "OPPO",
-                                    "leica_m240p" => "M240",
-                                    "leica_m10r" => "M10-R",
-                                    "leica_m9" => "M9",
-                                    _ => &m.1,
-                                }
-                                .to_string(),
-                                i == self.engine,
-                                cx,
-                            ),
-                        )
-                    }
-                    right = right.child(engines);
+                    let engines: Vec<_> = self.modes.iter().enumerate().map(|(i, m)| {
+                        (i + 10, match m.0.as_str() {
+                            "jtl" => "JTL",
+                            "nikonz8" => "Nikon Z8",
+                            "fuji_x100vi" => "X100VI",
+                            "hasselblad_x2d" => "哈苏 X2D",
+                            "fotufilm" => "FotuFilm",
+                            "arri_logc3" => "ARRI",
+                            "leica_llog" => "L-Log",
+                            "oppo_x9u_master" => "OPPO",
+                            "leica_m240p" => "M240",
+                            "leica_m10r" => "M10-R",
+                            "leica_m9" => "M9",
+                            _ => m.1.as_str(),
+                        })
+                    }).collect();
+                    right = right.child(self.segments(SwitchGroup::Engines, self.engine, &engines, window, cx));
                 }
                 if e == "arri_logc3" {
                     let choice = match self.settings.value("arri_display") {
@@ -2176,19 +2263,9 @@ impl Render for Gallery {
                         "hdr" => 2,
                         _ => 0,
                     };
-                    let mut display = div().flex().gap_1().flex_shrink_0();
-                    for (i, label) in ["Classic", "P3 Natural", "P3 HDR"].iter().enumerate() {
-                        display = display.child(
-                            self.btn(980_000_008 + i, (*label).into(), choice == i, cx)
-                                .flex_1()
-                                .min_w_0()
-                                .px_1()
-                                .text_xs()
-                                .text_center()
-                                .rounded_full(),
-                        );
-                    }
-                    right = right.child(display);
+                    right = right.child(self.segments(SwitchGroup::Display, choice, &[
+                        (980_000_008, "Classic"), (980_000_009, "P3 Natural"), (980_000_010, "P3 HDR")
+                    ], window, cx));
                 }
                 right = right
                     .child(section(format!("胶片与风格    /    {}", looks.len())))
@@ -2569,46 +2646,13 @@ impl Render for Gallery {
             .child(self.btn(0, "打开照片".into(), p.is_none(), cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .rounded_full()
-                    .p_1()
-                    .gap_1()
-                    .bg(rgb(t.stage))
-                    .child(
-                        self.btn(950000000, "图库".into(), self.lib.grid, cx)
-                            .rounded_full()
-                            .px_3(),
-                    )
-                    .child(
-                        self.btn(
-                            980_000_003,
-                            "显影".into(),
-                            !self.lib.grid && !self.cropping,
-                            cx,
-                        )
-                        .rounded_full()
-                        .px_3(),
-                    )
-                    .when(p.is_some() && !movie, |d| {
-                        d.child(
-                            self.btn(
-                                920_000_001,
-                                if self.cropping {
-                                    "完成构图"
-                                } else {
-                                    "构图"
-                                }
-                                .into(),
-                                self.cropping,
-                                cx,
-                            )
-                            .rounded_full()
-                            .px_3(),
-                        )
-                    }),
-            )
+            .child({
+                let nav = [(950_000_000, "图库"), (980_000_003, "显影"),
+                    (920_000_001, if self.cropping { "完成构图" } else { "构图" })];
+                let count = if p.is_some() && !movie { 3 } else { 2 };
+                let selected = if self.lib.grid { 0 } else if self.cropping && count == 3 { 2 } else { 1 };
+                self.segments(SwitchGroup::Workspace, selected, &nav[..count], window, cx)
+            })
             .child(div().flex_1())
             .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx))
             .child(self.btn(980_000_011, "布局".into(), self.studio.toolbar, cx));
@@ -2715,7 +2759,7 @@ impl Render for Gallery {
             .p(px(if short { 8. } else { 8. + 6. * density }))
             .bg(t.backdrop(self.inspect.tint(t.background, 3)))
             .text_color(rgb(t.text))
-            .font_family("Microsoft YaHei UI")
+            .font(self.face.clone())
             .child(bar)
             .child(
                 div()

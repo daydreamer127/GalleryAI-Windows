@@ -1,5 +1,6 @@
 // Small GPUI surfaces only. No framebuffer capture or image filtering.
 use crate::theme::Theme;
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 
 fn gradient(angle: f32, start: u32, end: u32) -> Background {
@@ -16,12 +17,12 @@ fn grain() -> std::sync::Arc<RenderImage> {
     TEXTURE
         .get_or_init(|| {
             let mut seed = 0x735ca27bu32;
-            let image = image::RgbaImage::from_fn(768, 768, |_, _| {
+            let image = image::RgbaImage::from_fn(1024, 192, |_, _| {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
                 let c = if seed & 1 == 0 { 255 } else { 0 };
-                image::Rgba([c, c, c, 2 + ((seed >> 16) % 9) as u8])
+                image::Rgba([c, c, c, 5 + ((seed >> 16) % 12) as u8])
             });
             std::sync::Arc::new(RenderImage::new([image::Frame::new(image)]))
         })
@@ -42,7 +43,10 @@ impl Theme {
                 shadow(5., 12., -3., 0x28203f19, 0x00000045),
             ]
         } else {
-            vec![shadow(2., 4., -1., 0x251c4724, 0x00000060)]
+            vec![
+                shadow(1., 1., 0., 0x291e491f, 0x00000048),
+                shadow(3., 6., -2., 0x291e4936, 0x00000088),
+            ]
         }
     }
 
@@ -63,15 +67,6 @@ impl Theme {
                 if self.light { 0xf1f1f8ff } else { 0x20212aff },
             ))
             .child(
-                img(grain())
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .rounded(px(18.))
-                    .object_fit(ObjectFit::Cover),
-            )
-            .child(
                 div()
                     .absolute()
                     .left(px(17.))
@@ -82,8 +77,32 @@ impl Theme {
             )
     }
 
-    pub fn selected_fill(self, accent: u32) -> Background {
-        rgb(accent).into()
+    pub fn enamel(self, base: u32, selected: bool) -> Background {
+        let light = if self.light && !selected { 0.45 } else { 0.105 };
+        gradient(
+            180.,
+            (mix(base, 0xffffff, light) << 8) | 255,
+            (mix(base, 0, 0.065) << 8) | 255,
+        )
+    }
+
+    pub fn frost(self, pill: bool) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            .rounded_xl()
+            .when(pill, |d| d.rounded_full())
+            .border_1()
+            .border_color(rgba(if self.light { 0xffffff80 } else { 0xffffff27 }))
+            .child(
+                img(grain())
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded_xl()
+                    .when(pill, |d| d.rounded_full())
+                    .object_fit(ObjectFit::Cover),
+            )
     }
 
     pub fn mark(self) -> Div {
@@ -111,4 +130,39 @@ impl Theme {
                     ),
             )
     }
+}
+
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let channel = |n: u32| {
+        let x = ((a >> n) & 255) as f32;
+        let y = ((b >> n) & 255) as f32;
+        ((x + (y - x) * t).round() as u32) << n
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+pub fn ui_font(cx: &App) -> Font {
+    let installed = cx.text_system().all_font_names();
+    let has = |name: &str| installed.iter().any(|s| s.eq_ignore_ascii_case(name));
+    let mut face = font(if has("Segoe UI Variable Text") {
+        "Segoe UI Variable Text"
+    } else {
+        "Segoe UI"
+    });
+    face.fallbacks = Some(FontFallbacks::from_fonts(
+        [
+            "MiSans",
+            "HarmonyOS Sans SC",
+            "Source Han Sans SC",
+            "Noto Sans CJK SC",
+            "Microsoft YaHei UI",
+            "Segoe UI Symbol",
+            "Segoe UI Emoji",
+        ]
+        .into_iter()
+        .filter(|s| has(s))
+        .map(String::from)
+        .collect(),
+    ));
+    face
 }
