@@ -51,7 +51,16 @@ def serve(source, sink, process):
             lengths = [size]
             if req.get("hdr"):
                 lengths.append((w//2)*(h//2)*3)
-            output = process(req, pixels)
+            try:
+                output = process(req, pixels)
+            except (ValueError, FileNotFoundError, KeyError) as exc:
+                # Only a validated draft may fail without closing the stream.
+                if "draft_id" not in req:
+                    raise
+                msg = (str(exc) or type(exc).__name__).encode("utf8")[:4096]
+                sink.write(struct.pack("<4sQ", b"DRF1", len(msg)) + msg)
+                sink.flush()
+                continue
             parts = [memoryview(p).cast("B") for p in
                      (output if isinstance(output, tuple) else (output,))]
             if [len(p) for p in parts] != lengths:

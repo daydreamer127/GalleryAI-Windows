@@ -52,3 +52,16 @@ def mutate(req, img):
     return img
 assert run(first+reuse, mutate) == (response+bytes([1])+plane[1:])*2
 print("Draft reuse, isolation, restart and stale frame rejection OK")
+
+
+def missing_style(req, image):
+    if req.get("look") == "missing":
+        raise FileNotFoundError("missing LUT")
+    return image
+
+
+# A failed card must not force the remaining styles to reload the worker.
+failed = run(first + draft(1, look="missing") + reuse, missing_style)
+assert failed.endswith(response+plane) and failed[36:40] == b"DRF1"
+assert run(good*2, lambda *_: bytes(0)).startswith(b"ERR1")
+print("Recoverable draft failure and strict full-frame error OK")

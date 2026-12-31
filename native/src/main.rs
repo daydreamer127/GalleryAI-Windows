@@ -470,6 +470,7 @@ impl Gallery {
         self.lib.confirm = None;
         self.lib.review.clear();
         self.start_blend();
+        self.cards.interrupt();
         self.generation += 1;
         self.studio.input=None;
         self.studio.curve_drag=false;
@@ -807,6 +808,7 @@ impl Gallery {
         if arri_p3 {
             edit.p3 = true;
         }
+        self.cards.interrupt();
         let automatic = self.studio.automatic;
         if automatic {
             self.studio.running = true;
@@ -1373,6 +1375,7 @@ impl Gallery {
                 s.look = 0
             }
             100..=999 => {
+                if id-100 >= s.modes[s.engine].2.len(){return;}
                 s.look = id - 100;
                 s.cards.retry(s.look);
                 s.settings.validate(&s.modes[s.engine].0, s.look);

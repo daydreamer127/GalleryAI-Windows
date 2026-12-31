@@ -286,8 +286,9 @@ pub fn render(
         let (dw, dh) = (scaled(w), scaled(h));
         crate::job::check()?;
         let buf = match raw_data.as_ref() {
-            Some(frame) => frame.proxy(dw, dh, raw_budget()),
-            None => std::sync::Arc::new(crate::reduce::linear(&rgb, w, h, dw, dh)),
+            Some(frame) if draft.is_none() => frame.proxy(dw, dh, raw_budget()),
+            // Draft owns its tiny buffer. Do not evict the main proxy.
+            _ => std::sync::Arc::new(crate::reduce::linear(&rgb, w, h, dw, dh)),
         };
         (dw, dh, Some(buf))
     } else {

@@ -55,7 +55,12 @@ impl Filter {
             .spawn()
             .map(|child| Self(child, None, supports_drafts))
     }
-    fn exchange(&mut self, meta: &[u8], rgb: &[u8], size: usize) -> io::Result<Vec<u8>> {
+    fn exchange(
+        &mut self,
+        meta: &[u8],
+        rgb: &[u8],
+        size: usize,
+    ) -> io::Result<Result<Vec<u8>, String>> {
         let input = self.0.stdin.as_mut().unwrap();
         input.write_all(b"RGB1")?;
         input.write_all(&(meta.len() as u32).to_le_bytes())?;
@@ -67,12 +72,14 @@ impl Filter {
         let mut header = [0; 12];
         output.read_exact(&mut header)?;
         let n = u64::from_le_bytes(header[4..].try_into().unwrap());
-        if &header[..4] == b"ERR1" && n <= 4096 {
+        if matches!(&header[..4], b"ERR1" | b"DRF1") && n <= 4096 {
             let mut message = vec![0; n as usize];
             output.read_exact(&mut message)?;
-            return Err(io::Error::other(
-                String::from_utf8_lossy(&message).into_owned(),
-            ));
+            let message = String::from_utf8_lossy(&message).into_owned();
+            if &header[..4] == b"DRF1" {
+                return Ok(Err(message));
+            }
+            return Err(io::Error::other(message));
         }
         if &header[..4] != b"RGB1" || n != size as u64 {
             return Err(io::Error::other("显影返回格式或长度错误"));
@@ -83,7 +90,7 @@ impl Filter {
             .map_err(|_| io::Error::other("显影输出内存不足"))?;
         result.resize(size, 0u8);
         output.read_exact(&mut result)?;
-        Ok(result)
+        Ok(Ok(result))
     }
 }
 
@@ -120,7 +127,7 @@ pub fn run(req: &serde_json::Value, rgb: &[u8], map_len: usize) -> io::Result<Ve
     if result.is_err() {
         session.take();
     }
-    result
+    result?.map_err(io::Error::other)
 }
 
 // Keep startup and rendering independent of network availability.

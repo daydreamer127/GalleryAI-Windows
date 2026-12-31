@@ -29,6 +29,13 @@ pub struct Cards {
     visible: Option<std::ops::Range<usize>>,
 }
 impl Cards {
+    pub fn interrupt(&mut self) {
+        self.active = false;
+        self.visible = None;
+        if let Some(c) = &self.cancel {
+            c.store(true, Ordering::Release);
+        }
+    }
     pub fn retry(&mut self, i: usize) {
         if let Some(slot @ Some(Err(_))) = self.frames.get_mut(i) {
             *slot = None;
@@ -105,10 +112,21 @@ impl Gallery {
     }
     fn request_card(&mut self, visible: std::ops::Range<usize>, cx: &mut Context<Self>) {
         let cards = &mut self.cards;
-        if !cards.active || cards.cancel.is_some() {
+        if !cards.active
+            || cards.cancel.is_some()
+            || self.busy
+            || self.studio.running
+            || self.studio.pending
+        {
             return;
         }
         let Some(key) = cards.key.clone() else { return };
+        if key.engine != self.engine
+            || key.generation != self.generation
+            || key.monitor != self.monitor_epoch
+        {
+            return;
+        }
         let Some(i) = next(self.look, visible, cards.frames.len(), |i| {
             cards.frames[i].is_none()
         }) else {
@@ -137,13 +155,19 @@ impl Gallery {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
-                s.cards.cancel = None;
+                let interrupted = s
+                    .cards
+                    .cancel
+                    .take()
+                    .is_some_and(|c| c.load(Ordering::Acquire));
                 if s.cards
                     .key
                     .as_ref()
                     .is_some_and(|current| Arc::ptr_eq(current, &key))
                 {
-                    s.cards.frames[i] = Some(result);
+                    if !interrupted {
+                        s.cards.frames[i] = Some(result);
+                    }
                     s.cards.draft = Some(draft);
                 }
                 cx.notify();

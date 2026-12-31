@@ -40,7 +40,7 @@ def invoke(req, sensor):
     child.stdin.write(sensor.tobytes())
     child.stdin.flush()
     tag, n = struct.unpack("<4sQ", exact(child.stdout,12))
-    if tag==b"ERR1" and n<=4096:
+    if tag in (b"ERR1",b"DRF1") and n<=4096:
         raise ValueError(exact(child.stdout,n).decode(errors="replace"))
-    assert tag==b"RGB1" and n==sensor.nbytes+((req["w"]//2)*(req["h"]//2)*3 if req.get("hdr") else 0)
+    assert tag==b"RGB1" and n==req["w"]*req["h"]*6+((req["w"]//2)*(req["h"]//2)*3 if req.get("hdr") else 0)
     return np.frombuffer(exact(child.stdout,n),dtype=np.uint8)
