@@ -80,7 +80,7 @@ fn build_path(b: Bounds<Pixels>, radius: f32) -> gpui::Path<Pixels> {
     ] {
         let pos = |u: f32, v: f32| pt(x + r * (dx * u + dy * v), y + r * (dy * u - dx * v));
         path.line_to(pos(0., 1.));
-        for (u, v, a, b) in shape::ARC {
+        for &(u, v, a, b) in shape::arc() {
             path.curve_to(pos(u, v), pos(a, b));
         }
     }
@@ -175,7 +175,7 @@ impl Theme {
                                 point(inner.origin.x + inset, y),
                                 size(inner.size.width - inset * 2., pad),
                             ),
-                            rgba(if self.light { 0xffffff59 } else { 0xffffff23 }),
+                            rgba(if self.light { 0xffffff38 } else { 0xffffff1c }),
                         ));
                     }
                     let _ = window.paint_image(inner, Corners::all(px(r)), grain(w, h), 0, false);

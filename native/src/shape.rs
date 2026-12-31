@@ -48,30 +48,78 @@ fn press_shape_is_continuous_and_bounded() {
     }
 }
 
-// Tangent intersections at x = 0, .4, 2^(-1/2.5), mirrored about x=y.
-// GPUI's path shader evaluates each quadratic's implicit distance per pixel.
-pub const ARC: [(f32, f32, f32, f32); 4] = [
-    (0.4, 0.958223, 0.245102, 1.),
-    (0.7578583, 0.7578583, 0.615658, 0.900059),
-    (0.958223, 0.4, 0.900059, 0.615658),
-    (1., 0., 1., 0.245102),
-];
+// Normalized cubic (0,1), (.28,1), (.52,1), (.76,.76).
+// Its first three controls are collinear (zero initial curvature).
+// Reflection and reversal across the diagonal preserve signed curvature.
+fn half(t: f32) -> (f32, f32) {
+    (t * (0.84 + t * (-0.12 + 0.04 * t)), 1. - 0.24 * t * t * t)
+}
+fn corner(t: f32) -> (f32, f32) {
+    if t <= 1. {
+        half(t)
+    } else {
+        let (x, y) = half(2. - t);
+        (y, x)
+    }
+}
+
+type Segment = (f32, f32, f32, f32);
+pub fn arc() -> &'static [Segment; 8] {
+    // GPUI's native analytic AA primitive is quadratic. Interpolate at
+    // endpoints and midpoint instead of flattening the cubic to straight lines.
+    static ARC: std::sync::OnceLock<[Segment; 8]> = std::sync::OnceLock::new();
+    ARC.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let t = i as f32 / 4.;
+            let (x, y) = corner(t);
+            let (u, v) = corner(t + 0.25);
+            let (a, b) = corner(t + 0.125);
+            (
+                u,
+                v,
+                (2. * a - 0.5 * (x + u)).min(1.),
+                (2. * b - 0.5 * (y + v)).min(1.),
+            )
+        })
+    })
+}
 
 #[test]
-fn arc_has_tangent_joins_and_tracks_superellipse() {
+fn curvature_matches_line_and_mirror() {
+    let derivative = |t: f32| {
+        let (x, y) = half(t);
+        let (a, b) = half(t - 0.01);
+        let (c, d) = half(t + 0.01);
+        (
+            (c - a) / 0.02,
+            (d - b) / 0.02,
+            (c - 2. * x + a) / 0.0001,
+            (d - 2. * y + b) / 0.0001,
+        )
+    };
+    let k = |(x, y, xx, yy): (f32, f32, f32, f32)| (x * yy - y * xx) / (x * x + y * y).powf(1.5);
+    assert!(k(derivative(0.)).abs() < 0.002);
+    let (x, y, xx, yy) = derivative(1.);
+    assert!((x + y).abs() < 0.0001);
+    assert!((k((x, y, xx, yy)) - k((-y, -x, yy, xx))).abs() < 0.0001);
+}
+
+#[test]
+fn analytic_path_tracks_design_at_300_percent() {
     let (mut x, mut y) = (0., 1.);
-    let mut tangent = (1., 0.);
-    for (u, v, a, b) in ARC {
-        let cross: f32 = (a - x) * tangent.1 - (b - y) * tangent.0;
-        assert!(cross.abs() < 0.00001);
-        for i in 0..=100 {
-            let t = i as f32 / 100.;
+    let mut max_error = 0_f32;
+    for (i, &(u, v, a, b)) in arc().iter().enumerate() {
+        assert!(a <= 1. && b <= 1. && a >= x && b >= v);
+        for j in 0..=100 {
+            let t = j as f32 / 100.;
             let q = |p, c, n| p * (1. - t) * (1. - t) + 2. * c * t * (1. - t) + n * t * t;
-            let err = (q(x, a, u).powf(2.5) + q(y, b, v).powf(2.5)).powf(0.4) - 1.;
-            assert!(err.abs() < 0.004, "{err}");
+            let (px, py) = corner((i as f32 + t) / 4.);
+            max_error = max_error
+                .max((q(x, a, u) - px).hypot(q(y, b, v) - py) * LARGE_INCREASED * 1.13 * 3.);
         }
-        tangent = (u - a, v - b);
         (x, y) = (u, v);
     }
+    println!("max physical pixel error: {max_error}");
+    assert!(max_error < 0.04);
     assert_eq!((x, y), (1., 0.));
 }
