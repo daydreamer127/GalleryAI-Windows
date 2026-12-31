@@ -1,8 +1,8 @@
-# Guangyu photo v1.4.1
+# Guangyu photo v1.4.2
 
 Guangyu photo 是一款由社区维护的 Windows 照片管理与 RAW 显影应用。你可以在本地图库中选片、用 AI 辅助构图，再用 AnyCam 或 JTL 显影，通过 RGB 曲线和八色 HSL 微调颜色，最后导出照片副本。
 
-[下载 Windows x64 完整版](https://github.com/daydreamer127/Guangyu-photo/releases/download/v1.4.1/GuangyuPhoto-1.4.1-Windows-x64.zip) · [安装与升级说明](RELEASE-1.4.1.md) · [混合许可](MIXED-LICENSES.md)
+[下载 Windows x64 完整版](https://github.com/daydreamer127/Guangyu-photo/releases/download/v1.4.2/GuangyuPhoto-1.4.2-Windows-x64.zip) · [安装与升级说明](RELEASE-1.4.2.md) · [混合许可](MIXED-LICENSES.md)
 
 ![Guangyu photo v1.4.1 主界面](docs/images/main-window.png)
 
@@ -12,7 +12,7 @@ Guangyu photo 是一款由社区维护的 Windows 照片管理与 RAW 显影应�
 
 1. 将完整包解压到新目录，运行 `GuangyuPhoto.exe`，打开照片文件夹。点击裁剪，查看候选框和构图评分。
 2. 拖动裁剪框或选择比例，结合曲线、八色 HSL 与智能 LUT 精调。
-3. 显影前阅读 [版本说明](RELEASE-1.4.1.md)。源相机 DCP 由用户导入。机身模拟优先使用手选目标，其次使用匹配的内嵌配置。
+3. 显影前阅读 [版本说明](RELEASE-1.4.2.md)。源相机 DCP 由用户导入。机身模拟优先使用手选目标，其次使用匹配的内嵌配置。
 4. 保存副本，不覆盖原图。
 
 ## 首次启动与离线使用

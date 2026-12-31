@@ -1,4 +1,4 @@
-"""Check the actual v1.4.1 x64 portable ZIP, including embedded DCP bytes."""
+"""Check the actual v1.4.2 x64 portable ZIP, including embedded DCP bytes."""
 import hashlib
 import json
 from pathlib import Path
@@ -32,7 +32,7 @@ with ZipFile(sys.argv[1]) as z:
             raise ValueError(name)
     for name in ('mobilenet','nima','u2netp','gaic_mobilenetv2'):
         print(name,hashlib.sha256(read('film/'+name+'.onnx')).hexdigest())
-    required = ['NOTICE.md','LICENSE','RELEASE-1.4.1.md','film/raw-source.zip',
+    required = ['NOTICE.md','LICENSE','RELEASE-1.4.2.md','film/raw-source.zip',
                 'media/python312.dll','licenses/ai/GAIC-MIT.txt']
     if prefix+'optics/runtime/python.exe' in names:
         for path in names:
@@ -59,8 +59,8 @@ with ZipFile(sys.argv[1]) as z:
     catalog = (repo/'native/data/film.json').read_bytes()
     if catalog not in exe:
         raise ValueError('Executable does not contain the current style catalog')
-    if '1.4.1'.encode('utf-16le') not in exe:
-        raise ValueError('Missing v1.4.1 resource')
+    if '1.4.2'.encode('utf-16le') not in exe:
+        raise ValueError('Missing v1.4.2 resource')
     for ident, (name,digest) in json.loads((repo/'tools/targets.json').read_text()).items():
         profile = (repo/'native/targets'/(ident+'.dcp')).read_bytes()
         if hashlib.sha256(profile).hexdigest()!=digest or profile not in exe:

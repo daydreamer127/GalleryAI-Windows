@@ -8,7 +8,7 @@
 2. [film.rs](../../native/src/film.rs) 的 render 将 JTL 单独分流。其余显影请求需源 DCP。targets::resolve 先尊重手选目标，再尝试内嵌目标。临时目录要存活至过滤进程返回。未命中时继续检查本地校准和上游查找逻辑。
 3. [optics.rs](../../native/src/optics.rs) 启动独立 Python 进程，走 [RGB1 协议](../../optics/PROTOCOL.md)。请求含 JSON 和线性 RGB16，响应为同尺寸 RGB16，HDR 时另附半宽半高 RGB8 增益图。诊断输出不得写入标准输出。
 4. [render.py](../../optics/render.py) 的 process 生成 RawFrame，结合 optics/parameters.json 和自定义选项构造参数，调用 cli.RUNNERS。calibration.request 只在本帧有效，finally 必须恢复。pipeline.finish 和 quantize 负责后处理与量化。
-5. 自动后端可在显存耗尽时回退 CPU。v1.4.1 集成版随附 CPU PyTorch。GPU 路径需另构建 CUDA 环境。HDR 要求宽色域且宽高至少为 2。不得把 UI 的 HDR 开关当作所有机身都支持 HDR 的依据。
+5. 自动后端可在显存耗尽时回退 CPU。v1.4.2 集成版随附 CPU PyTorch。GPU 路径需另构建 CUDA 环境。HDR 要求宽色域且宽高至少为 2。不得把 UI 的 HDR 开关当作所有机身都支持 HDR 的依据。
 
 ## 机身与风格
 
