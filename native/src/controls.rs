@@ -97,13 +97,21 @@ pub fn histogram(pic: &gpui::RenderImage) -> std::sync::Arc<gpui::RenderImage> {
     }
     let peak = (*bins.iter().flatten().max().unwrap()).max(1) as f32;
     let graph = image::RgbaImage::from_fn(256, 92, |x, y| {
-        let mut color = [26, 21, 14, 255];
+        let mut color = if x % 32 == 0 || y % 23 == 0 {
+            [56, 48, 47, 255]
+        } else {
+            [35, 25, 24, 255]
+        };
         for c in 0..4 {
             let height = (bins[c][x as usize] as f32 / peak).sqrt() * 90.;
             if c == 3 && height > 0. && (91. - y as f32 - height).abs() < 0.6 {
                 color = [235, 235, 235, 255]
             } else if c < 3 && height > 91. - y as f32 {
-                color[c] = 210
+                color[c] = if height - (91. - y as f32) < 1.5 {
+                    238
+                } else {
+                    158
+                }
             }
         }
         image::Rgba(color)

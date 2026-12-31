@@ -3,6 +3,12 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 #[derive(Default)]
 pub struct Studio {
     pub left: bool,
+    pub filters: bool,
+    pub toolbar: bool,
+    pub engines: bool,
+    pub curves: bool,
+    pub hsl: bool,
+    pub camera: bool,
     pub right: bool,
     pub paused: bool,
     pub running: bool,
@@ -258,21 +264,20 @@ impl Gallery {
                         a.set(b);
                         let w = f32::from(b.size.width);
                         let at = |x: f32, y: f32| b.origin + point(px(x), px(y));
-                        win.paint_quad(fill(
-                            Bounds::new(at(0., 8.), size(px(w), px(3.))),
-                            rgb(t.line),
-                        ));
-                        win.paint_quad(fill(
-                            Bounds::new(at(0., 8.), size(px(w * fraction), px(3.))),
-                            rgb(t.accent),
-                        ));
-                        win.paint_quad(fill(
-                            Bounds::new(
-                                at((fraction * w - 3.).clamp(0., (w - 6.).max(0.)), 3.),
-                                size(px(6.), px(13.)),
-                            ),
-                            rgb(t.accent),
-                        ));
+                        let track = |x, y, width, height, color| {
+                            fill(
+                                Bounds::new(at(x, y), size(px(width), px(height))),
+                                rgb(color),
+                            )
+                            .corner_radii(px(3.))
+                        };
+                        let thumb = (w * fraction - 5.).clamp(0., (w - 10.).max(0.));
+                        win.paint_quad(track(0., 7., w, 5., t.line));
+                        if thumb > 0. {
+                            win.paint_quad(track(0., 7., thumb, 5., t.accent));
+                        }
+                        win.paint_quad(track(thumb, 2., 10., 17., t.selected));
+                        win.paint_quad(track(thumb, 0., 10., 17., t.accent));
                     },
                 )
                 .size_full(),

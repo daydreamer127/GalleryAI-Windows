@@ -17,17 +17,17 @@ pub struct Theme {
 
 pub const DARK: Theme = Theme {
     light: false,
-    background: 0x141416,
-    panel: 0x1c1c20,
+    background: 0x15161e,
+    panel: 0x252631,
     stage: 0x202020,
     text: 0xececf0,
     muted: 0xaaaab5,
-    button: 0x303036,
-    selected: 0x404056,
-    hover: 0x3b3b43,
-    accent: 0xb5bff2,
-    on_accent: 0x171c46,
-    line: 0x37373e,
+    button: 0x363743,
+    selected: 0x484462,
+    hover: 0x49495c,
+    accent: 0xbea7ff,
+    on_accent: 0x201439,
+    line: 0x444652,
 };
 pub const LIGHT: Theme = Theme {
     light: true,
@@ -37,9 +37,9 @@ pub const LIGHT: Theme = Theme {
     text: 0x191c32,
     muted: 0x505675,
     button: 0xe4e4ea,
-    selected: 0xd9dcf1,
+    selected: 0xe2dbfa,
     hover: 0xe2e3ee,
-    accent: 0x535f94,
+    accent: 0x655099,
     on_accent: 0xffffff,
     line: 0xd6d6e0,
 };

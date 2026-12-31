@@ -228,6 +228,13 @@ impl Gallery {
             self.lib.selected.retain(|i| visible.contains(i));
         }
     }
+    pub fn rail_thumbnail(&mut self, i: usize, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+        if !metadata::video(&self.photos[i]) {
+            self.thumbnail(i, cx);
+        }
+        self.lib.thumbs.get(&i).cloned().flatten()
+    }
+
     fn thumbnail(&mut self, i: usize, cx: &mut Context<Self>) {
         if self.lib.thumbs.contains_key(&i)
             || self.lib.pending.len() >= 3

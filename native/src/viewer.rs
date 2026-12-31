@@ -31,6 +31,16 @@ impl View {
     pub fn active(&self) -> bool {
         self.zoom == Some(1.)
     }
+    pub fn zoom_label(&self) -> String {
+        self.zoom
+            .map_or_else(|| "适应".into(), |z| format!("{:.0}%", 100. * z))
+    }
+    pub fn step_zoom(&mut self, steps: f32) {
+        let f = self.frame.get();
+        if f.fit > 0. {
+            self.zoom_at(f, f.center, steps)
+        }
+    }
     fn wheel(&mut self, event: &ScrollWheelEvent) {
         let f = self.frame.get();
         if f.fit <= 0. {
@@ -40,10 +50,12 @@ impl View {
         if by == 0. {
             return;
         }
+        self.zoom_at(f, event.position, (by / 28.).clamp(-3., 3.));
+    }
+    fn zoom_at(&mut self, f: Frame, position: Point<Pixels>, steps: f32) {
         let old = self.zoom.unwrap_or(f.fit);
-        let new = (old * 1.2f32.powf((by / 28.).clamp(-3., 3.)))
-            .clamp(f.fit.min(1.) * 0.25, f.fit.max(1.) * 16.);
-        let d = event.position - f.center;
+        let new = (old * 1.2f32.powf(steps)).clamp(f.fit.min(1.) * 0.25, f.fit.max(1.) * 16.);
+        let d = position - f.center;
         self.pan = d - (d - self.pan) * (new / old);
         self.zoom = Some(new);
         self.limit();
