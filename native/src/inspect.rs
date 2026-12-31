@@ -4,6 +4,9 @@ type Pic = Arc<RenderImage>;
 #[derive(Default)]
 pub struct Inspect {
     pub pending: bool,
+    pub bins: Option<Box<controls::Bins>>,
+    pub channel: usize,
+    pub probe: Option<usize>,
     pub managed: Option<Pic>,
     pub screen: Option<Pic>,
     pub split: bool,
@@ -132,7 +135,8 @@ impl Gallery {
                     s.inspect.accent = accent;
                     s.inspect.stats = stats;
                     s.inspect.marked = marked;
-                    s.histogram = Some(chart);
+                    s.histogram = Some(controls::chart(&chart, s.inspect.channel));
+                    s.inspect.bins = Some(chart);
                 }
                 cx.notify()
             });
@@ -168,5 +172,122 @@ impl Gallery {
             })
             .detach();
         }
+    }
+}
+
+impl Gallery {
+    pub fn scopes(&self, chart: &Pic, short: bool, cx: &mut Context<Self>) -> Div {
+        let mut tabs = div().flex().gap_1().pb_1();
+        for (i, label) in ["RGB", "R", "G", "B", "Y"].into_iter().enumerate() {
+            let active = self.inspect.channel == i;
+            tabs = tabs.child(
+                div()
+                    .id(("scope", i))
+                    .flex_1()
+                    .text_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_xs()
+                    .py(px(2.))
+                    .text_color(rgb([0xe8e8ff, 0xffaaa8, 0x9be6c6, 0xa8caff, 0xffffff][i]))
+                    .when(active, |d| d.bg(rgb(0x47425c)))
+                    .hover(|d| d.bg(rgb(0x373449)))
+                    .on_click(cx.listener(move |s, _, _, cx| {
+                        if let Some(bins) = &s.inspect.bins {
+                            s.inspect.channel = i;
+                            if let Some(old) = s.histogram.replace(controls::chart(bins, i)) {
+                                cx.drop_image(old, None)
+                            }
+                            cx.notify()
+                        }
+                    }))
+                    .child(label),
+            );
+        }
+        let area = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
+        let measure = area.clone();
+        let caption = if let (Some(x), Some(b)) = (self.inspect.probe, &self.inspect.bins) {
+            let count = |v: u32| {
+                if v >= 1000 {
+                    format!("{:.1}k", v as f32 / 1000.)
+                } else {
+                    v.to_string()
+                }
+            };
+            if self.inspect.channel == 0 {
+                format!(
+                    "{x}  R {}  G {}  B {}",
+                    count(b[2][x]),
+                    count(b[1][x]),
+                    count(b[0][x])
+                )
+            } else {
+                format!(
+                    "色阶 {x}    {} 像素",
+                    b[[2, 1, 0, 3][self.inspect.channel - 1]][x]
+                )
+            }
+        } else {
+            self.inspect.stats.clone()
+        };
+        div()
+            .rounded_xl()
+            .overflow_hidden()
+            .flex_shrink_0()
+            .bg(rgb(0x181923))
+            .p_1()
+            .child(tabs)
+            .child(
+                div()
+                    .relative()
+                    .on_children_prepainted(move |v, _, _| {
+                        if let Some(b) = v.first() {
+                            measure.set(*b)
+                        }
+                    })
+                    .id("scope-probe")
+                    .cursor_pointer()
+                    .child(
+                        img(chart.clone())
+                            .w_full()
+                            .h(px(if short { 50. } else { 82. }))
+                            .object_fit(ObjectFit::Fill),
+                    )
+                    .when_some(self.inspect.probe, |d, x| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .h_full()
+                                .w(px(1.))
+                                .left(relative(x as f32 / 256.))
+                                .bg(rgba(0xffffffad)),
+                        )
+                    })
+                    .on_hover(cx.listener(|s, hover: &bool, _, cx| {
+                        if !*hover && s.inspect.probe.take().is_some() {
+                            cx.notify()
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(move |s, e: &MouseMoveEvent, _, cx| {
+                        let b = area.get();
+                        let x = motion::hit_slot(
+                            (e.position.x - b.origin.x).into(),
+                            b.size.width.into(),
+                            256,
+                        );
+                        if s.inspect.probe.replace(x) != Some(x) {
+                            cx.notify()
+                        }
+                    })),
+            )
+            .child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(rgb(0xc2c3d0))
+                    .truncate()
+                    .child(caption),
+            )
     }
 }

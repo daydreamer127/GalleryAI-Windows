@@ -113,7 +113,11 @@ impl Gallery {
                     if s.view.moving {
                         s.view.drag = None
                     } else if event.click_count == 2 {
-                        s.view.reset()
+                        if s.view.active() {
+                            s.view.reset()
+                        } else {
+                            s.view.actual()
+                        }
                     } else {
                         s.view.drag = Some(event.position)
                     }

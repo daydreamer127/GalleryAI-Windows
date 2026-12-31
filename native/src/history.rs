@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-fn record(path: &PathBuf) -> Option<PathBuf> {
+pub(super) fn record(path: &PathBuf) -> Option<PathBuf> {
     let meta = fs::metadata(path).ok()?;
     let mut key = DefaultHasher::new();
     (path, meta.len(), meta.modified().ok()?).hash(&mut key);
@@ -79,6 +79,9 @@ impl Gallery {
             temp.persist(file)?;
             Ok(())
         })();
+        if result.is_ok() {
+            self.lib.edited.insert(self.index);
+        }
         if let Err(err) = result {
             self.msg = format!("编辑记录保存失败 · {err}")
         }

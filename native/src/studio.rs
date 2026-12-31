@@ -2,6 +2,9 @@ use super::*;
 use std::{cell::Cell, rc::Rc, time::Duration};
 #[derive(Default)]
 pub struct Studio {
+    pub highlight: Option<(usize, std::time::Instant)>,
+    pub hide_zoom: bool,
+    pub large_tiles: bool,
     pub left: bool,
     pub filters: bool,
     pub toolbar: bool,
@@ -17,6 +20,9 @@ pub struct Studio {
     pub automatic: bool,
     pub version: u64,
     pub drag: Option<(usize, Bounds<Pixels>)>,
+    pub curve_drag: bool,
+    pub input: Option<(usize, String)>,
+    pub pin: Option<usize>,
     pub widths: [f32; 2],
     pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -174,7 +180,7 @@ impl Gallery {
             };
         } else {
             let (lo, hi, default, old) = self.range(id);
-            let frac = if (18..23).contains(&id) {
+            let frac = if self.studio.curve_drag && (18..23).contains(&id) {
                 1. - f32::from(pos.y - b.origin.y) / f32::from(b.size.height).max(1.)
             } else {
                 f32::from(pos.x - b.origin.x) / f32::from(b.size.width).max(1.)
@@ -195,6 +201,7 @@ impl Gallery {
         cx.notify();
     }
     pub fn end_drag(&mut self, cx: &mut Context<Self>) {
+        self.studio.curve_drag = false;
         if let Some((id, _)) = self.studio.drag.take() {
             if !(30..=31).contains(&id) {
                 if id == 5 && self.ordinary && self.generation == self.assist.generation {
@@ -246,15 +253,26 @@ impl Gallery {
             )
     }
     pub fn slider(&self, id: usize, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (lo, hi, _, value) = self.range(id);
+        let (lo, hi, default, value) = self.range(id);
+        let neutral = ((default - lo) as f32 / (hi - lo).max(1) as f32).clamp(0., 1.);
         let fraction = ((value - lo) as f32 / (hi - lo).max(1) as f32).clamp(0., 1.);
         let t = self.theme;
         let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let a = area.clone();
         div()
             .id(("slider", id))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |s, _, w, cx| {
+                    if !s.busy {
+                        w.focus(&s.focus);
+                        s.studio.input = Some((id, String::new()));
+                        cx.notify();
+                    }
+                }),
+            )
             .w_full()
-            .h(px(19.))
+            .h(px(24.))
             .flex_shrink_0()
             .cursor_pointer()
             .child(
@@ -271,13 +289,24 @@ impl Gallery {
                             )
                             .corner_radii(px(3.))
                         };
-                        let thumb = (w * fraction - 5.).clamp(0., (w - 10.).max(0.));
-                        win.paint_quad(track(0., 7., w, 5., t.line));
-                        if thumb > 0. {
-                            win.paint_quad(track(0., 7., thumb, 5., t.accent));
+                        if w < 10. {
+                            return;
                         }
-                        win.paint_quad(track(thumb, 2., 10., 17., t.selected));
-                        win.paint_quad(track(thumb, 0., 10., 17., t.accent));
+                        let center = (fraction * w).clamp(4., w - 4.);
+                        let zero = (neutral * w).clamp(1., w - 1.);
+                        win.paint_quad(track(0., 9., w, 6., t.line));
+                        if (center - zero).abs() > 1. {
+                            win.paint_quad(track(
+                                center.min(zero),
+                                9.,
+                                (center - zero).abs(),
+                                6.,
+                                t.accent,
+                            ));
+                        }
+                        win.paint_quad(track(zero - 1., 5., 2., 14., t.muted));
+                        win.paint_quad(track(center - 4., 1., 8., 22., t.panel));
+                        win.paint_quad(track(center - 2.5, 2., 5., 20., t.accent));
                     },
                 )
                 .size_full(),
@@ -288,9 +317,98 @@ impl Gallery {
                     if s.busy {
                         return;
                     }
+                    s.studio.input = None;
+                    s.studio.curve_drag = false;
                     s.studio.drag = Some((id, area.get()));
                     s.adjust_drag(ev.position, ev.click_count == 2, cx)
                 }),
             )
     }
+}
+
+fn parse_number(id: usize, text: &str, lo: i32, hi: i32) -> Option<i32> {
+    let v = text.trim_end_matches('%').parse::<f64>().ok()?;
+    if !v.is_finite() {
+        return None;
+    }
+    Some(
+        ((v * if id == 0 {
+            100.
+        } else if id >= 100 {
+            1000.
+        } else {
+            1.
+        })
+        .round() as i32)
+            .clamp(lo, hi),
+    )
+}
+
+impl Gallery {
+    pub fn number_box(&self, i: usize, label: String, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = self.theme;
+        let input = self.studio.input.as_ref().filter(|v| v.0 == i);
+        div()
+            .id(("number", i))
+            .w(px(51.))
+            .rounded_lg()
+            .text_center()
+            .text_xs()
+            .py_1()
+            .cursor_text()
+            .bg(rgb(t.selected))
+            .border_1()
+            .border_color(rgb(if input.is_some() { t.accent } else { t.line }))
+            .child(input.map(|v| format!("{}│", v.1)).unwrap_or(label))
+            .on_click(cx.listener(move |s, _, window, cx| {
+                if !s.busy {
+                    window.focus(&s.focus);
+                    s.studio.input = Some((i, String::new()));
+                    cx.notify()
+                }
+            }))
+    }
+    pub fn number_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let Some((id, mut text)) = self.studio.input.take() else {
+            return false;
+        };
+        match key {
+            "escape" => {}
+            "enter" | "return" => {
+                let (lo, hi, _, old) = self.range(id);
+                if let Some(v) = parse_number(id, &text, lo, hi) {
+                    if v != old {
+                        self.set_value(id, v);
+                        self.studio.drag = Some((id, Bounds::default()));
+                        self.end_drag(cx);
+                    }
+                } else if !text.is_empty() {
+                    self.msg = "请输入有效数字".into()
+                }
+            }
+            _ => {
+                match key {
+                    "backspace" => {
+                        text.pop();
+                    }
+                    "-" if text.is_empty() && self.range(id).0 < 0 => text.push('-'),
+                    "." if !text.contains('.') && (id == 0 || id >= 100) => text.push('.'),
+                    _ if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() && text.len() < 9 => {
+                        text.push_str(key)
+                    }
+                    _ => {}
+                }
+                self.studio.input = Some((id, text))
+            }
+        }
+        cx.notify();
+        true
+    }
+}
+#[core::prelude::v1::test]
+fn numeric_limits() {
+    assert_eq!(parse_number(0, "-1.25", -400, 400), Some(-125));
+    assert_eq!(parse_number(2, "205", 0, 200), Some(200));
+    assert_eq!(parse_number(100, "-0.125", -1000, 1000), Some(-125));
+    assert_eq!(parse_number(0, "NaN", -400, 400), None);
 }

@@ -84,7 +84,8 @@ impl Settings {
         label
     }
 }
-pub fn histogram(pic: &gpui::RenderImage) -> std::sync::Arc<gpui::RenderImage> {
+pub type Bins = [[u32; 256]; 4];
+pub fn histogram(pic: &gpui::RenderImage) -> Box<Bins> {
     let mut bins = [[0u32; 256]; 4];
     for p in pic.as_bytes(0).unwrap_or_default().chunks_exact(4) {
         if p[3] == 0 {
@@ -95,6 +96,9 @@ pub fn histogram(pic: &gpui::RenderImage) -> std::sync::Arc<gpui::RenderImage> {
         }
         bins[3][(54 * p[2] as usize + 183 * p[1] as usize + 19 * p[0] as usize) / 256] += 1;
     }
+    Box::new(bins)
+}
+pub fn chart(bins: &Bins, mode: usize) -> std::sync::Arc<gpui::RenderImage> {
     let peak = (*bins.iter().flatten().max().unwrap()).max(1) as f32;
     let graph = image::RgbaImage::from_fn(256, 92, |x, y| {
         let mut color = if x % 32 == 0 || y % 23 == 0 {
@@ -103,6 +107,9 @@ pub fn histogram(pic: &gpui::RenderImage) -> std::sync::Arc<gpui::RenderImage> {
             [35, 25, 24, 255]
         };
         for c in 0..4 {
+            if mode != 0 && [3, 2, 1, 4][c] != mode {
+                continue;
+            }
             let height = (bins[c][x as usize] as f32 / peak).sqrt() * 90.;
             if c == 3 && height > 0. && (91. - y as f32 - height).abs() < 0.6 {
                 color = [235, 235, 235, 255]

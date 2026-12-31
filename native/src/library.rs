@@ -62,6 +62,7 @@ pub struct Library {
     selected: BTreeSet<usize>,
     pub meta: metadata::Records,
     pub ocr: catalog::Index,
+    pub edited: BTreeSet<usize>,
     thumbs: HashMap<usize, Option<Arc<RenderImage>>>,
     pending: BTreeSet<usize>,
     epoch: u64,
@@ -89,6 +90,7 @@ impl Library {
             selected: Default::default(),
             meta: Default::default(),
             ocr: serde_json::from_value(read("ocr.json")).unwrap_or_default(),
+            edited: Default::default(),
             thumbs: Default::default(),
             pending: Default::default(),
             epoch: 0,
@@ -152,6 +154,7 @@ impl Gallery {
                     }
                     cx.drop_image(im, None)
                 }
+                s.lib.edited.clear();
                 for im in s.lib.thumbs.drain().filter_map(|(_, im)| im) {
                     cx.drop_image(im, None)
                 }
@@ -245,9 +248,14 @@ impl Gallery {
         let epoch = self.lib.epoch;
         let path = self.photos[i].clone();
         cx.spawn(async move |this, cx| {
-            let thumb = cx
+            let (thumb, edited) = cx
                 .background_executor()
-                .spawn(async move { film::preview_at(&path, 360).ok() })
+                .spawn(async move {
+                    (
+                        film::preview_at(&path, 360).ok(),
+                        history::record(&path).is_some_and(|p| p.is_file()),
+                    )
+                })
                 .await;
             let _ = this.update(cx, |s, cx| {
                 if epoch != s.lib.epoch {
@@ -260,6 +268,9 @@ impl Gallery {
                             cx.drop_image(im, None)
                         }
                     }
+                }
+                if edited {
+                    s.lib.edited.insert(i);
                 }
                 s.lib.thumbs.insert(i, thumb);
                 cx.notify()
@@ -694,6 +705,13 @@ impl Gallery {
                                 let t = s.theme;
                                 let mut cell = div()
                                     .id(("media", i))
+                                    .border_2()
+                                    .border_color(if selected || i == s.index {
+                                        rgb(t.accent)
+                                    } else {
+                                        rgba(0)
+                                    })
+                                    .when(selected || i == s.index, |d| d.shadow(t.depth(false)))
                                     .flex_1()
                                     .min_w_0()
                                     .flex()
@@ -712,15 +730,20 @@ impl Gallery {
                                         }
                                     }));
                                 let preview = div()
+                                    .relative()
                                     .w_full()
                                     .h(px(height))
                                     .flex()
                                     .justify_center()
                                     .items_center();
                                 cell = cell.child(match s.lib.thumbs.get(&i) {
-                                    Some(Some(im)) => preview.child(
-                                        img(im.clone()).size_full().object_fit(ObjectFit::Contain),
-                                    ),
+                                    Some(Some(im)) => preview
+                                        .child(
+                                            img(im.clone())
+                                                .size_full()
+                                                .object_fit(ObjectFit::Contain),
+                                        )
+                                        .child(s.photo_badges(i)),
                                     _ => preview.child(if movie {
                                         "▶ 视频"
                                     } else if s.lib.thumbs.contains_key(&i) {
@@ -1026,5 +1049,38 @@ impl Gallery {
             });
         })
         .detach()
+    }
+}
+
+impl Gallery {
+    pub fn photo_badges(&self, i: usize) -> Div {
+        let path = &self.photos[i];
+        let mut labels = Vec::new();
+        if film::raw(path) {
+            labels.push("RAW".to_string())
+        }
+        if let Some(n) = self.lib.ratings.get(path).filter(|n| **n > 0) {
+            labels.push(format!("★{n}"))
+        }
+        if self.lib.edited.contains(&i) {
+            labels.push("有配方".into())
+        }
+        div()
+            .absolute()
+            .left(px(3.))
+            .bottom(px(3.))
+            .right(px(3.))
+            .flex()
+            .gap_1()
+            .overflow_hidden()
+            .children(labels.into_iter().map(|v| {
+                div()
+                    .rounded_md()
+                    .px_1()
+                    .text_size(px(10.))
+                    .text_color(rgb(0xffffff))
+                    .bg(rgba(0x10111ddd))
+                    .child(v)
+            }))
     }
 }

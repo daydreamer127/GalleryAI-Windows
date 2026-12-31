@@ -366,6 +366,8 @@ impl Gallery {
         if let Some(old) = self.cropped.take() {
             cx.drop_image(old, None)
         }
+        self.inspect.bins = None;
+        self.inspect.probe = None;
         if let Some(old) = self.histogram.take() {
             cx.drop_image(old, None)
         }
@@ -455,6 +457,8 @@ impl Gallery {
         self.lib.confirm = None;
         self.lib.review.clear();
         self.generation += 1;
+        self.studio.input=None;
+        self.studio.curve_drag=false;
         self.studio.drag = None;
         self.inspect = Default::default();
         self.view.divider = 0.5;
@@ -1032,6 +1036,17 @@ impl Gallery {
         let t = self.theme;
         let toolbar = matches!(id, 0..=4 | 9 | 940_000_000..=940_000_009 | 940_000_013..=940_000_015 | 940_000_017..=940_000_018 | 930_000_019 | 900_000_000..=900_000_002);
         let row = matches!(id, 100..=999_999);
+        let hovering=self.studio.highlight.filter(|v|v.0==id);
+        let strength=hovering.map(|(_,start)| (start.elapsed().as_secs_f32()/0.12).min(1.)).unwrap_or(0.);
+        let icon=match id {
+            0|1_000_000_001=>Some("\u{eb9f}"),
+            1|1_000_000_000=>Some("\u{e838}"),
+            960_000_000=>Some("\u{e7a7}"),
+            960_000_001=>Some("\u{e7a6}"),
+            3=>Some("\u{e74e}"),
+            900_000_000=>Some("\u{e890}"),
+            _=>None,
+        };
         let accent = self.inspect.tint(t.accent, 10);
         div()
             .id(id)
@@ -1056,13 +1071,29 @@ impl Gallery {
             })
             .when(id == 940_000_015, |d| d.max_w(px(210.)))
             .text_color(rgb(if on { t.on_accent } else { t.text }))
-            .hover(move |d| d.bg(t.enamel(t.hover, false)).text_color(rgb(t.text)).shadow(t.depth(false)))
+            .on_hover(cx.listener(move |s, inside:&bool, _,cx|{
+                if *inside {s.studio.highlight=Some((id,std::time::Instant::now()))}
+                else if s.studio.highlight.is_some_and(|v|v.0==id){s.studio.highlight=None;}
+                cx.notify();
+            }))
+            .when(strength>0., |d|{
+                let face=if on {chrome::mix(accent,0xffffff,strength*0.09)}
+                    else {chrome::mix(if row{t.panel}else{t.button}, t.hover, strength)};
+                let mut depth=t.depth(false);
+                if let Some(blur)=depth.last_mut() {blur.offset.y+=px(1.5*strength);blur.blur_radius+=px(2.*strength);}
+                d.bg(t.enamel(face,on)).shadow(depth)
+            })
             .active(move |d| d.bg(rgb(t.selected)).text_color(rgb(t.text)).shadow_none())
-            .when(!label.is_empty(), |d| d.child(div().truncate().child(label)))
+            .when(!label.is_empty(), |d| if let Some(glyph)=icon {
+                d.child(div().flex().items_center().justify_center().gap_1()
+                    .child(div().font_family("Segoe MDL2 Assets").text_size(px(14.)).child(glyph))
+                    .child(div().min_w_0().truncate().child(label)))
+            } else {d.child(div().truncate().child(label))})
             .on_click(cx.listener(move |s, _, window, cx| Self::activate_control(s, id, window, cx)))
     }
 
     fn activate_control(s: &mut Self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        s.studio.input=None;
         window.focus(&s.focus);
         if id!=950000017{s.lib.confirm=None}
         if id!=950000009{s.lib.clear=false}
@@ -1098,6 +1129,8 @@ impl Gallery {
             980_000_000 => s.studio.filters = !s.studio.filters,
             980_000_001 => s.view.step_zoom(-1.),
             980_000_002 => s.view.step_zoom(1.),
+            980_000_022 => s.studio.hide_zoom=!s.studio.hide_zoom,
+            980_000_020 => s.studio.large_tiles=!s.studio.large_tiles,
             980_000_003 => {
                 s.lib.grid=false;
                 s.lib.ai=false;
@@ -1274,7 +1307,7 @@ impl Gallery {
             940_000_002=>s.view.grid=!s.view.grid,
             940_000_003=>s.view.reset(),
             940_000_015 => s.refresh_monitor(window,true,cx),
-            940_000_004 => s.inspect.split=!s.inspect.split,
+            940_000_004 | 980_000_021 => s.inspect.split=!s.inspect.split,
             940_000_005 => {
                 s.inspect.snapshot=s.inspect.screen.clone().or_else(||s.cropped.clone()).or_else(||s.preview.clone());
                 s.inspect.split=true
@@ -1340,6 +1373,7 @@ impl Gallery {
 }
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.studio.highlight.is_some_and(|(_,t)|t.elapsed().as_millis()<120){window.request_animation_frame();}
         let width = f32::from(window.viewport_size().width);
         let density = layout::density(width);
         let compact = density < 1.;
@@ -1421,6 +1455,7 @@ impl Render for Gallery {
                             "本地图库"
                         }
                     )))
+                    .child(self.btn(980_000_020,"大缩略图".into(),self.studio.large_tiles,cx))
                     .child(
                         self.btn(
                             999_999_999,
@@ -1460,19 +1495,20 @@ impl Render for Gallery {
                                     label
                                 };
                                 let photo = s.rail_thumbnail(i, cx);
-                                let h = if short { 52. } else { 52. + 20. * density };
-                                let tile = div()
-                                    .w(px((lw * 0.37).min(106.)))
+                                let h = if s.studio.large_tiles { 102. } else if short { 52. } else { 52. + 20. * density };
+                                let tile = div().relative()
+                                    .w(px(if s.studio.large_tiles {(lw*0.55).min(160.)}else{(lw * 0.37).min(106.)}))
                                     .h(px(h - 12.))
                                     .overflow_hidden()
                                     .flex_shrink_0()
                                     .rounded_lg()
                                     .bg(rgb(t.stage))
                                     .when_some(photo, |d, pic| {
-                                        d.child(img(pic).size_full().object_fit(ObjectFit::Cover))
+                                        d.child(img(pic).size_full().object_fit(ObjectFit::Cover)).child(s.photo_badges(i))
                                     });
                                 div().h(px(h)).pb_1().child(
                                     s.btn(i + 1000, String::new(), i == s.index, cx)
+                                        .border_1().border_color(if i==s.index {rgb(t.accent)}else{rgba(0)})
                                         .flex()
                                         .items_center()
                                         .p_1()
@@ -1513,28 +1549,7 @@ impl Render for Gallery {
             ], window, cx).my_1());
         if let Some(chart) = &self.histogram {
             if !self.cropping && !self.output && (!short || !self.tuning) {
-                right = right.child(
-                    div()
-                        .rounded_xl()
-                        .overflow_hidden()
-                        .flex_shrink_0()
-                        .bg(rgb(0x181923))
-                        .p_1()
-                        .child(
-                            img(chart.clone())
-                                .w_full()
-                                .h(px(if short { 54. } else { 86. }))
-                                .object_fit(ObjectFit::Fill),
-                        )
-                        .child(
-                            div()
-                                .px_1()
-                                .text_xs()
-                                .text_color(rgb(0xc2c3d0))
-                                .truncate()
-                                .child(self.inspect.stats.clone()),
-                        ),
-                );
+                right = right.child(self.scopes(chart, short, cx));
             }
         }
         let button = |i: usize, t: String, on: bool, cx: &mut Context<Self>| {
@@ -1729,18 +1744,17 @@ impl Render for Gallery {
                         false,
                         cx,
                     ));
-                panel = panel.child(section("基础调整".into()));
-                for (i, title) in [
+                panel = panel.child(section("基础调整 · 点数值输入 / 右键名称置顶".into()));
+                let titles = [
                     "曝光 EV",
                     "对比度",
                     "饱和度",
                     "日光权重",
                     "DCP 强度",
                     "LUT 强度",
-                ]
-                .iter()
-                .enumerate()
-                {
+                ];
+                for i in self.studio.pin.into_iter().chain((0..6).filter(|i| Some(*i)!=self.studio.pin)) {
+                    let title = titles[i];
                     if i == 3 {
                         panel = panel.child(button(
                             5,
@@ -1816,7 +1830,11 @@ impl Render for Gallery {
                             .items_center()
                             .gap_1()
                             .flex_shrink_0()
-                            .child(div().text_sm().w(px(64.)).child(*title))
+                            .child(div().id(("pin",i)).text_sm().w(px(64.)).cursor_pointer()
+                                .when(self.studio.pin==Some(i),|d|d.text_color(rgb(t.accent)))
+                                .on_mouse_down(MouseButton::Right,cx.listener(move |s,_,_,cx| {
+                                    s.studio.pin=if s.studio.pin==Some(i){None}else{Some(i)};cx.notify();
+                                })).child(title))
                             .child(
                                 button(20 + i * 2, "−".into(), false, cx)
                                     .px_1()
@@ -1831,14 +1849,7 @@ impl Render for Gallery {
                                     .shadow_none(),
                             )
                             .child(
-                                div()
-                                    .text_xs()
-                                    .rounded_lg()
-                                    .bg(rgb(t.selected))
-                                    .w(px(48.))
-                                    .text_center()
-                                    .py_1()
-                                    .child(val),
+                                self.number_box(i,val,cx),
                             ),
                     )
                 }
@@ -1893,7 +1904,7 @@ impl Render for Gallery {
                                     .round()
                                     .clamp(0., 4.)
                                         as usize;
-                                    s.studio.drag = Some((18 + i, b));
+                                    s.studio.curve_drag=true; s.studio.drag = Some((18 + i, b));
                                     s.adjust_drag(ev.position, ev.click_count == 2, cx)
                                 }),
                             )
@@ -2382,12 +2393,12 @@ impl Render for Gallery {
                         .gap_2()
                         .w_full()
                         .child(
-                            self.btn(960_000_000, "↶  撤销".into(), false, cx)
+                            self.btn(960_000_000, "撤销".into(), false, cx)
                                 .flex_1()
                                 .text_center(),
                         )
                         .child(
-                            self.btn(960_000_001, "↷  重做".into(), false, cx)
+                            self.btn(960_000_001, "重做".into(), false, cx)
                                 .flex_1()
                                 .text_center(),
                         ),
@@ -2525,40 +2536,23 @@ impl Render for Gallery {
         if !self.studio.left {
             left = left.children(actions.take());
         }
-        let center = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(stage)
-            .when(self.preview.is_some() && !movie && !self.cropping, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .justify_center()
-                        .gap_2()
-                        .items_center()
-                        .flex_shrink_0()
-                        .child(self.btn(980_000_001, "−".into(), false, cx).rounded_full())
-                        .child(
-                            self.btn(930_000_019, self.view.zoom_label(), self.view.active(), cx)
-                                .text_center()
-                                .min_w(px(70.)),
-                        )
-                        .child(self.btn(980_000_002, "+".into(), false, cx).rounded_full())
-                        .child(self.btn(940_000_003, "适应窗口".into(), false, cx))
-                        .when_some(self.cropped.as_ref().or(self.preview.as_ref()), |d, im| {
-                            let size = im.size(0);
-                            d.child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.muted))
-                                    .child(format!("{} × {}", size.width.0, size.height.0)),
-                            )
-                        }),
-                )
-            })
+        if self.preview.is_some() && !movie && !self.cropping && !self.studio.hide_zoom {
+            let room=width-46.0-if self.studio.left{0.}else{lw}-if self.studio.right{0.}else{rw};
+            stage=stage.relative().child(div().absolute().bottom(px(12.)).left_0().right_0()
+                .flex().justify_center().child(
+                    div().flex().items_center().rounded_full().px_1().py_1().gap_1()
+                    .bg(rgba((t.panel<<8)|0xf2)).shadow(t.depth(true))
+                    .child(self.btn(980_000_001,"−".into(),false,cx).rounded_full())
+                    .child(self.btn(930_000_019,"100%".into(),self.view.active(),cx).text_center().min_w(px(61.)).rounded_full())
+                    .child(self.btn(980_000_002,"+".into(),false,cx).rounded_full())
+                    .when(room>255.,|d|d.child(self.btn(940_000_003,"适应".into(),false,cx).rounded_full()))
+                    .when(room>410.,|d|d.child(self.btn(980_000_021,"分屏".into(),self.inspect.split,cx).rounded_full()))
+                    .when(room>540.,|d|d.when_some(self.cropped.as_ref().or(self.preview.as_ref()),|d,im|{
+                        let size=im.size(0);
+                        d.child(div().px_2().text_xs().text_color(rgb(t.muted)).child(format!("{} × {}",size.width.0,size.height.0)))
+                    }))));
+        }
+        let center = div().flex_1().min_w_0().flex().flex_col().gap_2().child(stage)
             .when(self.studio.left, |d| d.children(actions.take()))
             .when_some(
                 p.and_then(|p| self.tags.get(p))
@@ -2581,7 +2575,7 @@ impl Render for Gallery {
                         .justify_between()
                         .text_sm()
                         .text_color(rgb(t.muted))
-                        .child(format!("{} / {}", self.index + 1, self.photos.len()))
+                        .child(format!("{} / {}  ·  {}", self.index + 1, self.photos.len(), self.view.zoom_label()))
                         .child(if self.ordinary {
                             editor::LOOKS[self.edit.look].to_string()
                         } else {
@@ -2616,10 +2610,10 @@ impl Render for Gallery {
                     .mr_2()
                     .child("Guangyu photo"),
             )
-            .child(self.btn(0, "打开照片".into(), p.is_none(), cx))
+            .child(self.btn(0, if compact {"打开"}else{"打开照片"}.into(), p.is_none(), cx))
             .child(self.btn(1, "文件夹".into(), false, cx))
             // Reserve space from the viewport, independently of dynamic actions on the right.
-            .child(div().flex_shrink_0().w(px(((width - 990.) * 0.5).max(0.))))
+            .child(div().flex_shrink_0().w(px(((width - 1062.) * 0.5).max(0.))))
             .child({
                 let nav = [(950_000_000, "图库"), (980_000_003, "显影"),
                     (920_000_001, "构图")];
@@ -2631,7 +2625,7 @@ impl Render for Gallery {
             .child(self.btn(2, format!("DCP · {}", self.profiles.len()), false, cx))
             .child(self.btn(980_000_011, "布局".into(), self.studio.toolbar, cx));
         if self.studio.toolbar {
-            bar = bar
+            bar = bar.child(self.btn(980_000_022,"浮动工具".into(),!self.studio.hide_zoom,cx))
                 .child(self.btn(960_000_016, "图库栏".into(), !self.studio.left, cx))
                 .child(self.btn(960_000_017, "工具栏".into(), !self.studio.right, cx));
         }
@@ -2706,6 +2700,8 @@ impl Render for Gallery {
                 if !s.focus.is_focused(w) || s.busy {
                     return;
                 }
+                if event.keystroke.key=="f" && !event.keystroke.modifiers.control && s.studio.input.is_none() { s.studio.hide_zoom=!s.studio.hide_zoom;cx.notify();return;}
+                if s.number_key(event.keystroke.key.as_str(),cx) {cx.stop_propagation();return;}
                 match event.keystroke.key.as_str() {
                     "z" if event.keystroke.modifiers.control => s.recall(
                         if event.keystroke.modifiers.shift {
@@ -2741,7 +2737,7 @@ impl Render for Gallery {
                     .min_h_0()
                     .flex_1()
                     .when(!self.studio.left, |d| {
-                        d.child(left).child(self.splitter(0, lw, cx))
+                        d.child(left.with_animation("rail-in",Animation::new(std::time::Duration::from_millis(170)), |v,p|v.opacity(0.65+p*0.35))).child(self.splitter(0, lw, cx))
                     })
                     .when(self.lib.grid, |d| d.child(self.grid_ui(cx)))
                     .when(!self.lib.grid, |d| d.child(center))
@@ -2750,7 +2746,7 @@ impl Render for Gallery {
                     })
                     .when(
                         !self.studio.right && !self.lib.grid && !self.lib.ai && !movie,
-                        |d| d.child(self.splitter(1, rw, cx)).child(right),
+                        |d| d.child(self.splitter(1, rw, cx)).child(right.with_animation("tools-in", Animation::new(std::time::Duration::from_millis(170)),|v,p|v.opacity(0.65+p*0.35))),
                     ),
             )
             .child(
@@ -2766,7 +2762,7 @@ impl Render for Gallery {
                             .truncate()
                             .text_sm()
                             .text_color(rgb(t.muted))
-                            .child(self.msg.clone()),
+                            .child(self.studio.input.as_ref().map(|(_,v)|format!("输入数值  {v}│    Enter 确认    Esc 取消")).unwrap_or_else(|| self.msg.clone())),
                     )
                     .child(
                         div()
