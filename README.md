@@ -1,16 +1,16 @@
-# Guangyu photo v1.5.0
+# Guangyu photo v1.4.1
 
 **Guangyu photo 是独立开发的 Windows 版 AnyCam 桌面项目。** 它以 AnyCam 为主要显影引擎，用 Rust 和 GPUI 实现本地图库、参数编辑、预览与导出，并提供独立的 JTL 显影通道。项目由社区维护，与 AnyCam 官方发行版分开发布。
 
 当前桌面架构直接调用 AnyCam，不依赖 GalleryAI 应用、Android 框架、APK、JVM 或 WebView2。早期移植和复用代码的出处、许可与署名见 [NOTICE.md](NOTICE.md)。沿用旧版数据目录，以保留收藏与配方。
 
-**v1.5.0 资源管理**　Windows 集成版首次启动时在后台直接从 ARRI 官方分发站点和徕卡官网下载 87 个 LogC3 Look、两份 ARRI 显示 LUT 及 Leica Pure、Cine、Classic。无需确认，未完成时可使用其他功能。只请求固定资源，不上传照片。七份目标 DCP 仍由构建时内嵌。
+**v1.4.1 资源管理**　Windows 集成版首次启动时在后台直接从 ARRI 官方分发站点和徕卡官网下载 87 个 LogC3 Look、两份 ARRI 显示 LUT 及 Leica Pure、Cine、Classic。无需确认，未完成时可使用其他功能。只请求固定资源，不上传照片。七份目标 DCP 仍由构建时内嵌。
 
 校验后的文件保存在 `%LOCALAPPDATA%\GuangyuPhoto\Resources`。再次启动会检查文件，已完整时无需联网，缺失或损坏时自动重试。网络或校验错误见同目录 `download.log`。手动关联的 L-Log 仍优先，风格列表仅保留 Pure、Cine、Classic。L-Log 沿用 BT.2020 → L-Log → Rec.709 Gamma 2.4，需要源 DCP。
 
-[安装说明](RELEASE-1.5.0.md)
+[安装说明](RELEASE-1.4.1.md)
 
-[下载 Windows x64 集成版](https://github.com/daydreamer127/Guangyu-photo/releases/download/v1.5.0/GuangyuPhoto-1.5.0-Windows-x64.zip) · [混合许可](MIXED-LICENSES.md)
+[下载 Windows x64 集成版](https://github.com/daydreamer127/Guangyu-photo/releases/download/v1.4.1/GuangyuPhoto-1.4.1-Windows-x64.zip) · [混合许可](MIXED-LICENSES.md)
 
 随包提供 AnyCam 1.4.0 CPU、[Jiangtherapee-to-Leica 1.3.4](https://github.com/y-g-jiang/Jiangtherapee-To-Leica)（姜尧耕，仅限非商业使用）、七份内嵌目标 DCP、独立 RAW 解码器和本地 AI 模型。请解压到新目录。无需另装两套引擎。AnyCam 采用含 No Claude 条款的 GPLNC，桌面主程序保留 GPL。
 
@@ -18,7 +18,7 @@
 
 1. 运行 `GuangyuPhoto.exe`，打开照片文件夹。点击裁剪，查看候选框和构图评分。
 2. 拖动裁剪框或选择比例，结合曲线、八色 HSL 与智能 LUT 精调。
-3. 显影前阅读 [版本说明](RELEASE-1.5.0.md)。源相机 DCP 由用户导入。机身模拟优先使用手选目标，其次使用匹配的内嵌配置。
+3. 显影前阅读 [版本说明](RELEASE-1.4.1.md)。源相机 DCP 由用户导入。机身模拟优先使用手选目标，其次使用匹配的内嵌配置。
 4. 保存副本，不覆盖原图。
 
 ## 主要功能

@@ -139,8 +139,8 @@ for (const [id, engine] of Object.entries(controls)) {
 }
 
 const pkg = JSON.parse(read("package.json"));
-assert.equal(pkg.version, "1.5.0");
-assert.match(read("native/Cargo.toml"), /^version = "1\.5\.0"$/m);
+assert.equal(pkg.version, "1.4.1");
+assert.match(read("native/Cargo.toml"), /^version = "1\.4\.1"$/m);
 assert.doesNotMatch(read("native/controls.mjs"), /\.vue|new Function|eval\(/);
 const assets = JSON.parse(read("optics/vendor.json"));
 const cubes = assets.flatMap(pack => Object.values(pack.files).map(([name]) => name));
@@ -170,7 +170,7 @@ if (existsSync(".git")) {
   assert.deepEqual(tracked.filter(name=>/^dcp\/|\.dcp$/i.test(name)), [], "Source tree must not ship camera files");
 }
 
-for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.5.0.md"]) {
+for (const file of ["build.ps1","Install-AnyCam.ps1","native/gallery.rc","RELEASE-1.4.1.md"]) {
   assert.ok(read(file).includes("GuangyuPhoto.exe"), file);
 }
 assert.match(read("native/gallery.rc"), /ProductName", "Guangyu photo/);

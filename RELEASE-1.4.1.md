@@ -1,4 +1,4 @@
-# Guangyu photo v1.5.0
+# Guangyu photo v1.4.1
 
 Windows x64 便携全量版。请完整解压到新目录，再运行 `GuangyuPhoto.exe`。不要把旧版运行库覆盖到新目录。升级前请备份自备 DCP、LUT 与配方。旧版用户数据路径保持不变。
 
