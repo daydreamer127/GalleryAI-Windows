@@ -1,6 +1,6 @@
 // Small GPUI surfaces only. No framebuffer capture or image filtering.
 use crate::shape;
-use crate::theme::Theme;
+use crate::theme::{Theme, METAL};
 
 use gpui::*;
 
@@ -89,6 +89,7 @@ fn build_path(b: Bounds<Pixels>, radius: f32) -> gpui::Path<Pixels> {
 
 impl Theme {
     pub fn depth(self, panel: bool) -> Vec<BoxShadow> {
+        if !METAL { return Vec::new(); }
         let shadow = |y, blur, spread, light, dark| BoxShadow {
             color: rgba(if self.light { light } else { dark }).into(),
             offset: point(px(0.), px(y)),
@@ -109,10 +110,15 @@ impl Theme {
     }
 
     pub fn backdrop(self, tint: u32) -> Background {
+        if !METAL { return rgb(self.background).into(); }
         gradient(145., (self.background << 8) | 255, (tint << 8) | 255)
     }
 
     pub fn matte(self) -> Div {
+        if !METAL {
+            return div().relative().rounded(px(shape::LARGE_INCREASED))
+                .border_1().border_color(rgb(self.line)).bg(rgb(self.panel));
+        }
         div()
             .relative()
             .rounded(px(shape::LARGE_INCREASED))
@@ -121,8 +127,8 @@ impl Theme {
             .shadow(self.depth(true))
             .bg(gradient(
                 155.,
-                if self.light { 0xffffffff } else { 0x30303aff },
-                if self.light { 0xf1f1f8ff } else { 0x20212aff },
+                if self.light { 0xffffffff } else { 0x333538ff },
+                if self.light { 0xe6e7e9ff } else { 0x202123ff },
             ))
             .child(
                 div()
@@ -136,6 +142,7 @@ impl Theme {
     }
 
     pub fn enamel(self, base: u32, selected: bool) -> Background {
+        if !METAL { return rgb(base).into(); }
         let light = if self.light && !selected { 0.31 } else { 0.084 };
         gradient(
             158.,
@@ -145,6 +152,10 @@ impl Theme {
     }
 
     pub fn frost(self, radius: f32, face: Option<Background>, light: f32) -> Div {
+        if !METAL {
+            let d = div().absolute().inset_0().rounded(px(radius));
+            return match face { Some(bg) => d.bg(bg), None => div().absolute() };
+        }
         // Switches keep the native capsule. Buttons draw an analytic path.
         // Leave the antialiased silhouette clear of the noise texture.
         div().absolute().inset_0().child(
@@ -181,12 +192,18 @@ impl Theme {
         )
     }
 
+    pub fn numeric(self) -> Background {
+        if !METAL { return rgb(self.background).into(); }
+        if self.light { gradient(180., 0xbfc2c6ff, 0xfafafaff) }
+        else { gradient(180., 0x090a0bff, 0x28292bff) }
+    }
+
     pub fn mark(self) -> Div {
         div()
             .size(px(30.))
             .flex_shrink_0()
             .rounded_lg()
-            .bg(gradient(140., 0xd5bcffff, 0x7551caff))
+            .bg(self.enamel(self.accent, true))
             .flex()
             .items_center()
             .justify_center()

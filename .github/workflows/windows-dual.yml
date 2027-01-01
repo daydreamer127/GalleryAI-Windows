@@ -3,7 +3,7 @@ on:
   push:
     branches: [release/dual-151]
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-2022
@@ -19,4 +19,38 @@ jobs:
         with:
           workspaces: native
           cache-on-failure: true
-      - run: cargo build --locked --release --manifest-path native/Cargo.toml
+      - name: Check source and recover verified targets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node tests-release.mjs
+          if ($LASTEXITCODE) { throw "Source tests failed" }
+          gh release download v1.5.0 --pattern GuangyuPhoto-1.5.0-Windows-x64.zip
+          python tools/dual_release.py prepare
+      - name: Test and package both editions
+        env:
+          GALLERY_TARGETS: '1'
+        run: |
+          foreach ($edition in 'Flat','Metal') {
+            $flags = @('--locked','--release','--manifest-path','native/Cargo.toml')
+            if ($edition -eq 'Metal') { $flags += @('--features','metal-ui') }
+            foreach ($command in 'test','build') {
+              cargo $command @flags 2>&1 | Tee-Object -FilePath build.log
+              if ($LASTEXITCODE) {
+                Get-Content build.log | Select-Object -Last 55 | ForEach-Object { Write-Host "::error::$_" }
+                throw "$edition $command failed"
+              }
+            }
+            $sha = (Get-FileHash native/target/release/gallery-ai.exe).Hash
+            if ($sha -eq $lastHash) { throw "Identical UI builds" }
+            $lastHash = $sha
+            python tools/dual_release.py $edition
+            if ($LASTEXITCODE) { throw "Packaging failed" }
+            python tools/verify_release.py "GuangyuPhoto-1.5.1-$edition-Windows-x64.zip"
+            if ($LASTEXITCODE) { throw "Archive failed verification" }
+          }
+      - name: Stage two verified packages for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.5.1 --draft --target $env:GITHUB_SHA --title "Guangyu photo v1.5.1 · 纯色版与拟物版" --notes-file RELEASE-1.5.1.md GuangyuPhoto-1.5.1-Flat-Windows-x64.zip GuangyuPhoto-1.5.1-Metal-Windows-x64.zip

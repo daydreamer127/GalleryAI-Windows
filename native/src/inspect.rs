@@ -89,12 +89,8 @@ impl Inspect {
         let mut result = 0;
         for shift in [0, 8, 16] {
             let c = (neutral >> shift) & 255;
-            // Keep photo-derived tints on the blue/violet side even for foliage.
-            let accent = match shift {
-                0 => 255,
-                8 => ((self.accent >> 8) & 255).min(170),
-                _ => (self.accent >> 16) & 255,
-            };
+            // Preserve the warm selection hue under photo-derived tinting.
+            let accent = (self.accent >> shift) & 255;
             result |= ((c * (100 - percent) + accent * percent) / 100) << shift
         }
         result
@@ -190,8 +186,8 @@ impl Gallery {
                     .text_xs()
                     .py(px(2.))
                     .text_color(rgb([0xe8e8ff, 0xffaaa8, 0x9be6c6, 0xa8caff, 0xffffff][i]))
-                    .when(active, |d| d.bg(rgb(0x47425c)))
-                    .hover(|d| d.bg(rgb(0x373449)))
+                    .when(active, |d| d.bg(rgb(0x634121)))
+                    .hover(|d| d.bg(rgb(0x414244)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(bins) = &s.inspect.bins {
                             s.inspect.channel = i;
@@ -234,7 +230,7 @@ impl Gallery {
             .rounded_xl()
             .overflow_hidden()
             .flex_shrink_0()
-            .bg(rgb(0x181923))
+            .bg(rgb(0x191a1b))
             .p_1()
             .child(tabs)
             .child(

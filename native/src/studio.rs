@@ -311,7 +311,8 @@ impl Gallery {
                         if w < 10. {
                             return;
                         }
-                        let half = 4. + lift;
+                        let half = (if theme::METAL { 8. } else { 5. }) + lift;
+                        if w < half * 2. { return; }
                         let scale = win.scale_factor();
                         let snap = |x: f32| {
                             ((f32::from(b.origin.x) + x) * scale).round() / scale
@@ -330,6 +331,17 @@ impl Gallery {
                             ));
                         }
                         win.paint_quad(track(zero - 1., 5., 2., 14., t.muted));
+                        if theme::METAL {
+                            let disk = |r: f32, y: f32, c| fill(
+                                Bounds::new(at(center-r, y-r), size(px(2.*r), px(2.*r))),
+                                rgb(c),
+                            ).corner_radii(px(r));
+                            win.paint_quad(disk(half, 13., 0x64666a));
+                            win.paint_quad(disk(half-0.5, 12., 0xfafbfc));
+                            win.paint_quad(disk(half-1.5, 12.5, 0xbfc2c6));
+                            win.paint_quad(disk(half-3., 11., 0xe0e2e5));
+                            return;
+                        }
                         win.paint_quad(track(
                             center - half,
                             1. - lift,
@@ -420,12 +432,13 @@ impl Gallery {
             .rounded_lg()
             .text_center()
             .text_xs()
-            .py_1()
             .cursor_text()
-            .bg(rgb(t.selected))
+            .bg(t.enamel(t.button, false))
+            .p(px(1.))
             .border_1()
             .border_color(rgb(if input.is_some() { t.accent } else { t.line }))
-            .child(input.map(|v| format!("{}│", v.1)).unwrap_or(label))
+             .child(div().rounded(px(6.)).py(px(3.)).bg(t.numeric())
+                .child(input.map(|v| format!("{}│", v.1)).unwrap_or(label)))
             .on_click(cx.listener(move |s, _, window, cx| {
                 if !s.busy {
                     window.focus(&s.focus);

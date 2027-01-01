@@ -15,36 +15,42 @@ pub struct Theme {
     pub line: u32,
 }
 
+pub const METAL: bool = cfg!(feature = "metal-ui");
+
 pub const DARK: Theme = Theme {
     light: false,
-    background: 0x15161e,
-    panel: 0x252631,
+    background: 0x121314,
+    panel: 0x202123,
     stage: 0x202020,
-    text: 0xececf0,
-    muted: 0xaaaab5,
-    button: 0x363743,
-    selected: 0x484462,
-    hover: 0x49495c,
-    accent: 0xbea7ff,
-    on_accent: 0x201439,
-    line: 0x444652,
+    text: 0xf5f5f5,
+    muted: 0xb9bbbe,
+    button: 0x303235,
+    selected: 0x53331f,
+    hover: 0x44474a,
+    accent: 0xf79649,
+    on_accent: 0x1b120b,
+    line: 0x46484b,
 };
 pub const LIGHT: Theme = Theme {
     light: true,
-    background: 0xf2f2f5,
+    background: 0xf3f4f5,
     panel: 0xffffff,
-    stage: 0xd6d6d6,
-    text: 0x191c32,
-    muted: 0x505675,
-    button: 0xe4e4ea,
-    selected: 0xe2dbfa,
-    hover: 0xe2e3ee,
-    accent: 0x655099,
-    on_accent: 0xffffff,
-    line: 0xd6d6e0,
+    stage: 0xeaeaea,
+    text: 0x171819,
+    muted: 0x515458,
+    button: 0xe9eaec,
+    selected: 0xffe3cd,
+    hover: 0xdadcdf,
+    accent: 0xed883c,
+    on_accent: 0x1b120b,
+    line: 0xd4d6d8,
 };
 
 impl Theme {
+    pub fn emphasis(self) -> u32 {
+        if self.light { 0x913b00 } else { self.accent }
+    }
+
     fn file() -> Option<std::path::PathBuf> {
         crate::favorites_file().map(|p| p.with_file_name("theme.txt"))
     }
@@ -91,6 +97,7 @@ mod tests {
     fn readable_controls() {
         for t in [DARK, LIGHT] {
             for (fg, bg) in [
+                (t.emphasis(), t.panel),
                 (t.text, t.background),
                 (t.text, t.button),
                 (t.text, t.stage),
@@ -104,7 +111,7 @@ mod tests {
             ] {
                 let (x, y) = (luminance(fg), luminance(bg));
                 assert!((x.max(y) + 0.05) / (x.min(y) + 0.05) >= 4.5);
-                assert!((bg & 255) >= ((bg >> 8) & 255));
+
             }
         }
     }

@@ -1,4 +1,4 @@
-param([switch]$CoreOnly, [string]$TargetZip)
+param([switch]$CoreOnly, [string]$TargetZip, [switch]$MetalUI)
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if (Test-Path out) { throw "Move your previous out directory before building to avoid mixing local resources." }
@@ -10,12 +10,14 @@ if ($TargetZip) {
 }
 Push-Location native
 try {
-    cargo build --locked --release --target x86_64-pc-windows-msvc
+    $features = @()
+    if ($MetalUI) { $features = @("--features", "metal-ui") }
+    cargo build --locked --release --target x86_64-pc-windows-msvc @features
     if ($LASTEXITCODE) { throw "GPUI build failed" }
 } finally { Pop-Location }
 New-Item -ItemType Directory -Path out -Force | Out-Null
 Copy-Item native/target/x86_64-pc-windows-msvc/release/gallery-ai.exe out/GuangyuPhoto.exe
-Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.5.0.md out/
+Copy-Item README.md,LICENSE,NOTICE.md,RELEASE-1.5.1.md out/
 Copy-Item licenses out/ -Recurse -Force
 New-Item -ItemType Directory -Path out/film -Force | Out-Null
 python raw/build.py win native/target/raw-build

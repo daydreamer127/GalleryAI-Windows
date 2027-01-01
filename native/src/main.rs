@@ -1037,7 +1037,7 @@ impl Gallery {
                 div().on_children_prepainted(move |children, _, _| measured.set(children.first().copied()))
                     .id(("switch-track", ids[0]))
                     .flex_shrink_0().rounded_full().p(px(3.)).cursor_pointer()
-                    .bg(rgb(if t.light { 0xdadbe6 } else { 0x191a22 }))
+                    .bg(rgb(if t.light { 0xe1e3e5 } else { 0x161719 }))
                     .child(row)
                     .on_click(cx.listener(move |s, event: &ClickEvent, window, cx| {
                         let Some(rect) = bounds.get() else { return };
@@ -1100,7 +1100,7 @@ impl Gallery {
                 s.studio.feedback.press=Some((id,std::time::Instant::now()));
                 cx.notify();
             }))
-            .when(strength>0. || pressure>0., |d|{
+            .when(theme::METAL && (strength>0. || pressure>0.), |d|{
                 let mut depth=t.depth(false);
                 for blur in &mut depth {
                     blur.offset.y=(blur.offset.y+px(strength))*(1.-pressure);
@@ -1882,7 +1882,7 @@ impl Render for Gallery {
                             .gap_1()
                             .flex_shrink_0()
                             .child(div().id(("pin",i)).text_sm().w(px(64.)).cursor_pointer()
-                                .when(self.studio.pin==Some(i),|d|d.text_color(rgb(t.accent)))
+                                .when(self.studio.pin==Some(i),|d|d.text_color(rgb(t.emphasis())))
                                 .on_mouse_down(MouseButton::Right,cx.listener(move |s,_,_,cx| {
                                     s.studio.pin=if s.studio.pin==Some(i){None}else{Some(i)};cx.notify();
                                 })).child(title))
@@ -2812,7 +2812,7 @@ impl Render for Gallery {
                             .flex_shrink_0()
                             .cursor_pointer()
                             .text_sm()
-                            .text_color(rgb(self.inspect.tint(t.accent, 6)))
+                            .text_color(rgb(t.emphasis()))
                             .child(if compact {
                                 "Jiangtherapee-to-Leica ↗ · 非商业"
                             } else {
